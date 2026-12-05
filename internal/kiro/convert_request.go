@@ -14,11 +14,12 @@ const defaultThinkingBudget = 20000
 var errNoMessages = errors.New("request has no user message")
 
 type convertedRequest struct {
-	Payload     kiroPayload
-	ModelID     string
-	Thinking    bool
-	ToolNames   map[string]string // shortened Kiro name -> client name
-	InputTokens int
+	Payload              kiroPayload
+	ModelID              string
+	Thinking             bool
+	NativeStreamThinking bool              // OpenAI streams also expose unsolicited native reasoning.
+	ToolNames            map[string]string // shortened Kiro name -> client name
+	InputTokens          int
 }
 
 func convertClaudeRequest(raw []byte, cred Credential) (convertedRequest, error) {
@@ -35,35 +36,27 @@ func convertClaudeRequest(raw []byte, cred Credential) (convertedRequest, error)
 
 	toolNames := map[string]string{}
 	tools := convertTools(req.Tools, toolNames)
-	currentStart := len(messages) - 1
-	for currentStart > 0 && messages[currentStart-1].Role == "user" {
-		currentStart--
+	declared := make(map[string]bool, len(tools))
+	for _, tool := range tools {
+		declared[tool.ToolSpecification.Name] = true
 	}
-	history := buildHistory(req, messages[:currentStart], prefix, modelID, toolNames)
-	current := mergeUsers(messages[currentStart:], modelID)
-	var currentResults []kiroToolResult
-	if current.UserInputMessageContext != nil {
-		currentResults = current.UserInputMessageContext.ToolResults
+	history, current, err := buildTurns(req, messages, prefix, modelID, toolNames, declared)
+	if err != nil {
+		return convertedRequest{}, err
 	}
-	results, orphans := pairToolResults(history, currentResults)
-	history = removeToolUses(history, orphans)
 	tools = appendPlaceholderTools(tools, history)
-
-	ctx := &inputContext{
-		EnvState:    &envState{OperatingSystem: "macos", CurrentWorkingDirectory: "/"},
-		Tools:       tools,
-		ToolResults: results,
+	if current.UserInputMessageContext == nil {
+		current.UserInputMessageContext = &inputContext{}
 	}
+	current.UserInputMessageContext.EnvState = &envState{OperatingSystem: "macos", CurrentWorkingDirectory: "/"}
+	current.UserInputMessageContext.Tools = tools
 	state := conversationState{
 		ConversationID:      conversationID(req),
 		AgentContinuationID: newUUID(),
 		AgentTaskType:       "vibe",
 		ChatTriggerType:     "MANUAL",
-		CurrentMessage: currentMessage{UserInputMessage: userInputMessage{
-			Content: current.Content, ModelID: modelID, Origin: "AI_EDITOR",
-			Images: current.Images, UserInputMessageContext: ctx,
-		}},
-		History: history,
+		CurrentMessage:      currentMessage{UserInputMessage: *current},
+		History:             history,
 	}
 	return convertedRequest{
 		Payload:     kiroPayload{ConversationState: state, ProfileArn: streamingProfileARN(cred), AdditionalModelRequestFields: nativeReasoningFields(req, modelID, suffixThinking)},

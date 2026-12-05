@@ -8,7 +8,9 @@ A Kiro provider plugin for [CLIProxyAPI](https://github.com/router-for-me/CLIPro
 
 ## Features
 
-Reference baseline checked on 2026-11-15: `ZyphrZero/kiro.rs` v0.9.9, commit `7dfb2c21dea5d2fa3618fdd603279d7fcef89074`. Its default branch has no additional commits. This project's source already includes native Grok effort, safe reasoning history, signature rejection recovery and disabled-reasoning safeguards; no further upstream logic changes are needed for this check.
+The protocol reference for v1.0.11 is [kiro.rs v0.9.11](https://github.com/ZyphrZero/kiro.rs/releases/tag/v0.9.11). Model queries use the configured Kiro IDE version; quota queries retry with that version when the compatibility version is rejected as obsolete. Claude Code ToolSearch references survive history replay. Incompatible call IDs and their results receive the same mapping; orphaned and duplicate results are omitted. Native reasoning and signature handling were introduced against the v0.9.9 baseline.
+
+Upgrades default to the `kiro.dev` runtime and management endpoints. Set `api_domain: amazonaws` to keep using the AWS endpoints without signing in again. Routing was verified with synthetic requests; live-account inference, permissions and signature acceptance on the new domain were not tested.
 
 - Pick a sign-in method in the browser: Builder ID, Google / GitHub, IAM Identity Center, or import a refresh token / API key
 - Credential types: Social (Google / GitHub), IdC (Builder ID / IAM Identity Center), External IdP (Entra ID and similar), API Key
@@ -72,8 +74,9 @@ Download `kiro4cpa_<version>_<os>_<arch>.zip` for your platform from [Releases](
        kiro4cpa:
          enabled: true
          # All of the following are optional; defaults in parentheses
+         # api_domain: kiro           # kiro (default) or amazonaws (legacy)
          # default_region: us-east-1   # used when the credential has no apiRegion and no region in profileArn
-         # client_version: 1.4.5       # Kiro IDE version reported in the User-Agent
+         # client_version: 1.6.42      # Kiro IDE version reported in the User-Agent
          # os_version: darwin#24.6.0
          # node_version: 22.22.0
          # min_token_interval: 1s
@@ -82,6 +85,10 @@ Download `kiro4cpa_<version>_<os>_<arch>.zip` for your platform from [Releases](
    ```
 
 3. Restart CPA. `plugin registered plugin_id=kiro4cpa` in the log means it loaded.
+
+The source defaults to `api_domain: kiro`: inference uses `runtime.<region>.kiro.dev`; models, quotas and login identity queries use `management.<region>.kiro.dev`. Prefer `us-east-1` or `eu-central-1`. Existing `apiRegion`, Profile ARN and auth-region precedence is preserved; other regions depend on upstream availability. Token refresh endpoints are unaffected.
+
+To roll back after upgrading, set `api_domain: amazonaws` in the plugin configuration above and reload it or restart CPA. Inference and management then use `q.<region>.amazonaws.com`. Regional retries stay within the selected domain family. Stored model catalogues carry their source domain: another domain's catalogue, including a response arriving after a switch, is ignored during model registration and scheduled for refresh when credentials are parsed again. Switching does not delete or rewrite existing Profile ARNs or credentials.
 
 ## Placing credential files by hand
 

@@ -44,7 +44,7 @@ func handleModelForAuth(request []byte) ([]byte, error) {
 }
 
 func fetchModelCatalog(c Credential, cfg config.PluginConfig, callbackID string) ([]models.UpstreamModel, error) {
-	headers := runtimeHeaders(c, cfg)
+	headers := managementHeaders(c, cfg, cfg.ClientVersion)
 	regions := restRegionCandidates(c)
 
 	type attempt struct {
@@ -61,7 +61,7 @@ func fetchModelCatalog(c Credential, cfg config.PluginConfig, callbackID string)
 
 	var lastErr error
 	for idx, att := range attempts {
-		all, err := fetchModelCatalogPages(c, att.region, att.profileArn, headers, callbackID)
+		all, err := fetchModelCatalogPages(c, cfg, att.region, att.profileArn, headers, callbackID)
 		if err == nil {
 			return all, nil
 		}
@@ -69,6 +69,9 @@ func fetchModelCatalog(c Credential, cfg config.PluginConfig, callbackID string)
 
 		var up *UpstreamError
 		if errors.As(err, &up) {
+			if up.Kind == ErrTokenInvalid || unsupportedManagementVersion(up.Status, []byte(up.Body)) {
+				return nil, err
+			}
 			shouldRetry := up.Status == http.StatusForbidden ||
 				(up.Status == http.StatusBadRequest &&
 					(strings.Contains(up.Body, "Invalid profileArn") || strings.Contains(up.Body, "Improperly formed request")))
@@ -81,20 +84,23 @@ func fetchModelCatalog(c Credential, cfg config.PluginConfig, callbackID string)
 	return nil, lastErr
 }
 
-func fetchModelCatalogPages(c Credential, region, profileArn string, headers map[string][]string, callbackID string) ([]models.UpstreamModel, error) {
+func fetchModelCatalogPages(c Credential, cfg config.PluginConfig, region, profileArn string, headers map[string][]string, callbackID string) ([]models.UpstreamModel, error) {
 	var all []models.UpstreamModel
 	nextToken := ""
 	for page := 0; page < maxModelPages; page++ {
 		resp, err := hostHTTPDo(hostapi.HTTPRequest{
 			HostCallbackID: callbackID,
 			Method:         http.MethodGet,
-			URL:            listModelsURLWith(c, region, profileArn, nextToken),
+			URL:            listModelsURLWith(c, cfg, region, profileArn, nextToken),
 			Headers:        headers,
 		})
 		if err != nil {
 			return nil, err
 		}
 		if resp.StatusCode != http.StatusOK {
+			if unsupportedManagementVersion(resp.StatusCode, resp.Body) {
+				return nil, managementVersionError(cfg.ClientVersion)
+			}
 			return nil, classifyUpstream(resp.StatusCode, resp.Body)
 		}
 		var body struct {
@@ -117,13 +123,16 @@ func fetchModelCatalogPages(c Credential, region, profileArn string, headers map
 }
 
 type storedCatalog struct {
+	APIDomain string                 `json:"apiDomain"`
 	FetchedAt string                 `json:"fetchedAt"`
 	Models    []models.UpstreamModel `json:"models"`
 }
 
-func withCatalog(fields map[string]any, catalog []models.UpstreamModel, now time.Time) map[string]any {
+func withCatalog(fields map[string]any, catalog []models.UpstreamModel, now time.Time, cfg config.PluginConfig) map[string]any {
 	out := cloneMap(fields)
-	out[catalogKey] = storedCatalog{FetchedAt: now.UTC().Format(time.RFC3339), Models: catalog}
+	// Use the request's config snapshot, not the current domain: a refresh may
+	// finish after a domain switch. Readers ignore catalogues from another domain.
+	out[catalogKey] = storedCatalog{APIDomain: cfg.EffectiveAPIDomain(), FetchedAt: now.UTC().Format(time.RFC3339), Models: catalog}
 	return out
 }
 
@@ -138,6 +147,10 @@ func catalogFrom(fields map[string]any) ([]models.UpstreamModel, bool) {
 	}
 	var stored storedCatalog
 	if json.Unmarshal(b, &stored) != nil || len(stored.Models) == 0 {
+		return nil, false
+	}
+	// Catalogues written before domain support came from the AWS endpoint.
+	if firstNonEmpty(stored.APIDomain, "amazonaws") != config.Get().EffectiveAPIDomain() {
 		return nil, false
 	}
 	return stored.Models, true

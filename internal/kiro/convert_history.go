@@ -2,13 +2,13 @@ package kiro
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 )
 
-// buildHistory converts every message before the current one. System text and the
-// thinking prefix ride in a leading user/assistant pair; same-role runs are merged
-// and the history always ends on an assistant turn.
-func buildHistory(req claudeRequest, messages []claudeMessage, prefix, modelID string, toolNames map[string]string) []historyEntry {
+// Consecutive messages of the same role form one turn. Each result can only
+// answer a call from the immediately preceding assistant turn.
+func buildTurns(req claudeRequest, messages []claudeMessage, prefix, modelID string, toolNames map[string]string, declared map[string]bool) ([]historyEntry, *userInputMessage, error) {
 	var history []historyEntry
 	if lead := leadingInstructions(req.systemText(), prefix); lead != "" {
 		history = append(history,
@@ -16,32 +16,38 @@ func buildHistory(req claudeRequest, messages []claudeMessage, prefix, modelID s
 			historyEntry{AssistantResponseMessage: &assistantMessage{Content: "I will follow these instructions."}},
 		)
 	}
-	var users, assistants []claudeMessage
-	flushUsers := func() {
-		if len(users) > 0 {
-			history = append(history, historyEntry{UserInputMessage: mergeUsers(users, modelID)})
-			users = nil
+	var previous *assistantMessage
+	for len(messages) > 0 {
+		role := messages[0].Role
+		n := 1
+		for n < len(messages) && messages[n].Role == role {
+			n++
 		}
-	}
-	flushAssistants := func() {
-		if len(assistants) > 0 {
-			history = append(history, historyEntry{AssistantResponseMessage: mergeAssistants(assistants, toolNames)})
-			assistants = nil
-		}
-	}
-	for _, m := range messages {
-		switch m.Role {
-		case "user":
-			flushAssistants()
-			users = append(users, m)
+		run := messages[:n]
+		messages = messages[n:]
+		switch role {
 		case "assistant":
-			flushUsers()
-			assistants = append(assistants, m)
+			previous = mergeAssistants(run, toolNames)
+			history = append(history, historyEntry{AssistantResponseMessage: previous})
+		case "user":
+			var active map[string]bool // historical references may outlive their schema
+			if len(messages) == 0 {
+				active = declared
+			}
+			user, err := mergeUsers(run, modelID, previous, toolNames, active)
+			if err != nil {
+				return nil, nil, err
+			}
+			if len(messages) == 0 {
+				return history, user, nil
+			}
+			history = append(history, historyEntry{UserInputMessage: user})
+			previous = nil
+		default:
+			return nil, nil, errors.New("messages must have user or assistant roles")
 		}
 	}
-	flushAssistants()
-	flushUsers()
-	return history
+	return nil, nil, errNoMessages
 }
 
 func leadingInstructions(system, prefix string) string {
@@ -54,23 +60,42 @@ func leadingInstructions(system, prefix string) string {
 	return system
 }
 
-func mergeUsers(messages []claudeMessage, modelID string) *userInputMessage {
+func mergeUsers(messages []claudeMessage, modelID string, previous *assistantMessage, toolNames map[string]string, active map[string]bool) (*userInputMessage, error) {
 	var texts []string
-	var images []kiroImage
-	var results []kiroToolResult
-	for _, m := range messages {
-		c := parseContent(m.Content)
-		if c.Text != "" {
-			texts = append(texts, c.Text)
+	msg := &userInputMessage{ModelID: modelID, Origin: "AI_EDITOR"}
+	answered := make(map[string]bool)
+	if previous != nil {
+		for _, use := range previous.ToolUses {
+			answered[use.ToolUseID] = false
 		}
-		images = append(images, c.Images...)
-		results = append(results, c.ToolResults...)
 	}
-	msg := &userInputMessage{Content: strings.Join(texts, "\n"), ModelID: modelID, Origin: "AI_EDITOR", Images: images}
-	if len(results) > 0 {
-		msg.UserInputMessageContext = &inputContext{ToolResults: results}
+	for _, m := range messages {
+		text, err := appendUserContent(msg, m.Content, answered, toolNames, active)
+		if err != nil {
+			return nil, err
+		}
+		if text != "" {
+			texts = append(texts, text)
+		}
 	}
-	return msg
+	if previous != nil {
+		keep := previous.ToolUses[:0]
+		wireIDs := make(map[string]bool)
+		for _, use := range previous.ToolUses {
+			if answered[use.ToolUseID] {
+				delete(answered, use.ToolUseID)
+				use.ToolUseID = historyToolID(use.ToolUseID)
+				if wireIDs[use.ToolUseID] {
+					return nil, errors.New("ambiguous tool IDs after mapping")
+				}
+				wireIDs[use.ToolUseID] = true
+				keep = append(keep, use)
+			}
+		}
+		previous.ToolUses = keep
+	}
+	msg.Content = strings.Join(texts, "\n")
+	return msg, nil
 }
 
 func mergeAssistants(messages []claudeMessage, toolNames map[string]string) *assistantMessage {
@@ -99,14 +124,15 @@ func convertAssistant(m claudeMessage, toolNames map[string]string) assistantMes
 		case "text":
 			text.WriteString(b.Text)
 		case "tool_use":
-			if b.ID == "" || b.Name == "" {
+			if b.ID == nil || b.Name == "" {
 				continue
 			}
 			input := b.Input
 			if len(input) == 0 || string(input) == "null" {
 				input = json.RawMessage(`{}`)
 			}
-			uses = append(uses, kiroToolUse{ToolUseID: b.ID, Name: mapToolName(b.Name, toolNames), Input: input})
+			// Match the next user turn by its original ID before rewriting the wire ID.
+			uses = append(uses, kiroToolUse{ToolUseID: *b.ID, Name: mapToolName(b.Name, toolNames), Input: input})
 		}
 	}
 	content := text.String()

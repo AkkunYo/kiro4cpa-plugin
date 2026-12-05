@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strings"
 
 	"github.com/AkkunYo/kiro4cpa-plugin/internal/config"
 )
@@ -61,14 +62,25 @@ func generateURL(c Credential, cfg config.PluginConfig) (string, error) {
 	if err := validateRegion(region); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("https://q.%s.amazonaws.com/generateAssistantResponse", region), nil
+	return "https://" + apiHost(cfg, region, false) + "/generateAssistantResponse", nil
 }
 
-func listModelsURL(c Credential, nextToken string) string {
-	return listModelsURLWith(c, c.restRegion(), effectiveProfileARN(c), nextToken)
+// Management uses a separate host on kiro.dev. Never mix domain families on retry.
+func apiHost(cfg config.PluginConfig, region string, management bool) string {
+	if cfg.EffectiveAPIDomain() == "amazonaws" {
+		return fmt.Sprintf("q.%s.amazonaws.com", region)
+	}
+	if management {
+		return fmt.Sprintf("management.%s.kiro.dev", region)
+	}
+	return fmt.Sprintf("runtime.%s.kiro.dev", region)
 }
 
-func listModelsURLWith(c Credential, region, profileArn, nextToken string) string {
+func listModelsURL(c Credential, cfg config.PluginConfig, nextToken string) string {
+	return listModelsURLWith(c, cfg, c.restRegion(), effectiveProfileARN(c), nextToken)
+}
+
+func listModelsURLWith(c Credential, cfg config.PluginConfig, region, profileArn, nextToken string) string {
 	q := url.Values{"origin": {"AI_EDITOR"}}
 	if profileArn != "" {
 		q.Set("profileArn", profileArn)
@@ -79,7 +91,7 @@ func listModelsURLWith(c Credential, region, profileArn, nextToken string) strin
 	if region == "" {
 		region = c.restRegion()
 	}
-	return fmt.Sprintf("https://q.%s.amazonaws.com/ListAvailableModels?%s", region, q.Encode())
+	return "https://" + apiHost(cfg, region, true) + "/ListAvailableModels?" + q.Encode()
 }
 
 func streamHeaders(c Credential, cfg config.PluginConfig) map[string][]string {
@@ -101,13 +113,22 @@ func streamHeaders(c Credential, cfg config.PluginConfig) map[string][]string {
 	return h
 }
 
-func runtimeHeaders(c Credential, cfg config.PluginConfig) map[string][]string {
+func unsupportedManagementVersion(status int, body []byte) bool {
+	return status == 403 && (strings.Contains(string(body), "FEATURE_NOT_SUPPORTED") ||
+		strings.Contains(string(body), "This version of Kiro is no longer supported"))
+}
+
+func managementVersionError(version string) *UpstreamError {
+	return &UpstreamError{Status: 403, Kind: ErrForbidden, Body: fmt.Sprintf("Kiro IDE version %s is no longer supported (FEATURE_NOT_SUPPORTED)", version)}
+}
+
+func managementHeaders(c Credential, cfg config.PluginConfig, version string) map[string][]string {
 	mid := machineID(c)
 	h := map[string][]string{
 		"Authorization":    {"Bearer " + c.bearerToken()},
-		"x-amz-user-agent": {fmt.Sprintf("aws-sdk-js/1.0.0 KiroIDE-%s-%s", usageAPIClientVersion, mid)},
+		"x-amz-user-agent": {fmt.Sprintf("aws-sdk-js/1.0.0 KiroIDE-%s-%s", version, mid)},
 		"user-agent": {fmt.Sprintf("aws-sdk-js/1.0.0 ua/2.1 os/%s lang/js md/nodejs#%s api/codewhispererruntime#1.0.0 m/N,E KiroIDE-%s-%s",
-			cfg.OSVersion, cfg.NodeVersion, usageAPIClientVersion, mid)},
+			cfg.OSVersion, cfg.NodeVersion, version, mid)},
 	}
 	if t := tokenType(c); t != "" {
 		h["tokentype"] = []string{t}

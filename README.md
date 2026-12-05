@@ -8,7 +8,9 @@
 
 ## 功能
 
-参考基线记录（2026-11-15 核对）：`ZyphrZero/kiro.rs` v0.9.9，提交 `7dfb2c21dea5d2fa3618fdd603279d7fcef89074`；默认分支相对该基线无新增提交。Grok 原生 effort、历史 reasoning 安全回传、签名拒绝重试与关闭推理保护已包含在本项目源码中，本次无需追加上游逻辑变更。
+v1.0.11 的协议参考版本为 [kiro.rs v0.9.11](https://github.com/ZyphrZero/kiro.rs/releases/tag/v0.9.11)。模型查询使用已配置的 Kiro IDE 版本；额度查询遇到版本淘汰错误时，用该版本重试。Claude Code 的 ToolSearch 引用在多轮历史中保留，超出格式限制的调用 ID 与对应结果使用相同映射；孤立和重复结果不再发给 Kiro。此前的 v0.9.9 基线包含原生推理和历史签名处理。
+
+升级后默认使用 `kiro.dev` 的推理与管理接口。需要沿用 AWS 域名时设置 `api_domain: amazonaws`，无需重新登录。已验证域名路由与模拟请求，未使用真实账号验证新域名的权限、推理或签名接受情况。
 
 - 浏览器内选择登录方式：Builder ID、Google / GitHub、IAM Identity Center，或导入 Refresh Token / API Key
 - 凭据类型：Social（Google / GitHub）、IdC（Builder ID / IAM Identity Center）、External IdP（Entra ID 等）、API Key
@@ -72,8 +74,9 @@ plugins:
        kiro4cpa:
          enabled: true
          # 以下均为可选，括号内为默认值
+         # api_domain: kiro           # kiro（默认）或 amazonaws（旧域名）
          # default_region: us-east-1   # 凭据未指定 apiRegion、profileArn 中也没有区域时使用
-         # client_version: 1.4.5       # User-Agent 中上报的 Kiro IDE 版本
+         # client_version: 1.6.42      # User-Agent 中上报的 Kiro IDE 版本
          # os_version: darwin#24.6.0
          # node_version: 22.22.0
          # min_token_interval: 1s
@@ -82,6 +85,10 @@ plugins:
    ```
 
 3. 重启 CPA，日志中出现 `plugin registered plugin_id=kiro4cpa` 即加载成功。
+
+源码默认 `api_domain: kiro`：推理发往 `runtime.<region>.kiro.dev`，模型列表、额度与登录身份查询发往 `management.<region>.kiro.dev`。建议使用 `us-east-1` 或 `eu-central-1`；已有 `apiRegion`、Profile ARN 和认证区域配置保持原有优先级，其他区域是否可用由上游决定。Token 刷新地址不受此设置影响。
+
+升级后若需回退，在上述插件配置中设置 `api_domain: amazonaws` 并重载配置或重启 CPA，推理和管理请求都会回到 `q.<region>.amazonaws.com`。重试只在所选域名体系内切换区域，不自动跨域。模型缓存记录来源域；另一域的缓存（含切换前仍在途的查询结果）不会用于后续模型注册，重新解析凭据时安排刷新。已有 Profile ARN 和凭据不会因切换而删除或改写。
 
 ## 手动放置凭据文件
 

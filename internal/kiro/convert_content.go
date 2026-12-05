@@ -2,17 +2,11 @@ package kiro
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 )
 
-type parsedContent struct {
-	Text        string
-	Images      []kiroImage
-	ToolResults []kiroToolResult
-}
-
-func parseContent(raw json.RawMessage) parsedContent {
-	var out parsedContent
+func appendUserContent(msg *userInputMessage, raw json.RawMessage, answered map[string]bool, toolNames map[string]string, active map[string]bool) (string, error) {
 	var texts []string
 	for _, b := range blocks(raw) {
 		switch b.Type {
@@ -20,52 +14,89 @@ func parseContent(raw json.RawMessage) parsedContent {
 			texts = append(texts, b.Text)
 		case "image":
 			if img, ok := toKiroImage(b.Source); ok {
-				out.Images = append(out.Images, img)
+				msg.Images = append(msg.Images, img)
 			}
 		case "tool_result":
-			if b.ToolUseID == "" {
+			if b.ToolUseID == nil {
 				continue
 			}
-			text, images := toolResultContent(b.Content)
-			out.Images = append(out.Images, images...)
+			id := *b.ToolUseID
+			if done, called := answered[id]; !called || done {
+				continue // discard orphaned/duplicate images along with their result
+			}
+			content, err := toolResultContent(b.Content, &msg.Images, toolNames, active)
+			if err != nil {
+				return "", err
+			}
 			status := "success"
 			if b.IsError {
 				status = "error"
 			}
-			out.ToolResults = append(out.ToolResults, kiroToolResult{
-				ToolUseID: b.ToolUseID, Content: []kiroText{{Text: text}}, Status: status,
-			})
+			if msg.UserInputMessageContext == nil {
+				msg.UserInputMessageContext = &inputContext{}
+			}
+			ctx := msg.UserInputMessageContext
+			ctx.ToolResults = append(ctx.ToolResults, kiroToolResult{ToolUseID: historyToolID(id), Content: content, Status: status})
+			answered[id] = true
 		}
 	}
-	out.Text = strings.Join(texts, "\n")
-	return out
+	return strings.Join(texts, "\n"), nil
 }
 
-func toolResultContent(raw json.RawMessage) (string, []kiroImage) {
-	if len(raw) == 0 {
-		return "", nil
+func toolResultContent(raw json.RawMessage, images *[]kiroImage, toolNames map[string]string, active map[string]bool) ([]toolResultBlock, error) {
+	textBlock := func(text string) toolResultBlock {
+		value, _ := json.Marshal(text)
+		return toolResultBlock{"text": value}
 	}
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		return s, nil
+	var items []json.RawMessage
+	if len(raw) == 0 || json.Unmarshal(raw, &items) != nil {
+		var text string
+		if len(raw) > 0 && json.Unmarshal(raw, &text) != nil {
+			text = string(raw)
+		}
+		return []toolResultBlock{textBlock(text)}, nil
 	}
-	var items []claudeBlock
-	if json.Unmarshal(raw, &items) != nil {
-		return string(raw), nil
-	}
+	var result []toolResultBlock
 	var texts []string
-	var images []kiroImage
-	for _, it := range items {
-		switch {
-		case it.Text != "":
-			texts = append(texts, it.Text)
-		case it.Type == "image":
-			if img, ok := toKiroImage(it.Source); ok {
-				images = append(images, img)
-			}
+	flush := func() {
+		if len(texts) > 0 {
+			result = append(result, textBlock(strings.Join(texts, "\n")))
+			texts = nil
 		}
 	}
-	return strings.Join(texts, "\n"), images
+	for _, item := range items {
+		var block claudeBlock
+		if json.Unmarshal(item, &block) != nil {
+			continue
+		}
+		switch block.Type {
+		case "text", "":
+			texts = append(texts, block.Text)
+		case "image":
+			if img, ok := toKiroImage(block.Source); ok {
+				*images = append(*images, img)
+				texts = append(texts, fmt.Sprintf("[image #%d attached to this message]", len(*images)))
+			}
+		case "tool_reference":
+			var ref toolResultBlock
+			var name string
+			if err := json.Unmarshal(item, &ref); err != nil || json.Unmarshal(ref["tool_name"], &name) != nil || strings.TrimSpace(name) == "" {
+				return nil, fmt.Errorf("tool_reference requires a non-empty tool_name")
+			}
+			mapped := mapToolName(name, toolNames)
+			if active != nil && !active[mapped] {
+				return nil, fmt.Errorf("tool_reference %q has no matching tool definition", name)
+			}
+			ref["tool_name"], _ = json.Marshal(mapped)
+			flush()
+			result = append(result, ref)
+		}
+	}
+	flush()
+	if len(result) == 0 {
+		result = append(result, textBlock(""))
+	}
+	return result, nil
 }
 
 func toKiroImage(src *struct {
@@ -84,63 +115,4 @@ func toKiroImage(src *struct {
 	img := kiroImage{Format: format}
 	img.Source.Bytes = src.Data
 	return img, true
-}
-
-// pairToolResults keeps only current tool_results that answer a tool_use still
-// unanswered in history, and returns the tool_use IDs that remain orphaned.
-func pairToolResults(history []historyEntry, current []kiroToolResult) ([]kiroToolResult, map[string]bool) {
-	used, answered := map[string]bool{}, map[string]bool{}
-	for _, h := range history {
-		if a := h.AssistantResponseMessage; a != nil {
-			for _, u := range a.ToolUses {
-				used[u.ToolUseID] = true
-			}
-		}
-		if u := h.UserInputMessage; u != nil && u.UserInputMessageContext != nil {
-			for _, r := range u.UserInputMessageContext.ToolResults {
-				answered[r.ToolUseID] = true
-			}
-		}
-	}
-	pending := map[string]bool{}
-	for id := range used {
-		if !answered[id] {
-			pending[id] = true
-		}
-	}
-	var kept []kiroToolResult
-	for _, r := range current {
-		if pending[r.ToolUseID] {
-			kept = append(kept, r)
-			delete(pending, r.ToolUseID)
-		}
-	}
-	return kept, pending
-}
-
-// removeToolUses drops orphaned tool_use entries: Kiro requires every tool_use to have a result.
-func removeToolUses(history []historyEntry, orphans map[string]bool) []historyEntry {
-	if len(orphans) == 0 {
-		return history
-	}
-	out := make([]historyEntry, len(history))
-	for i, h := range history {
-		out[i] = h
-		a := h.AssistantResponseMessage
-		if a == nil {
-			continue
-		}
-		var keep []kiroToolUse
-		for _, u := range a.ToolUses {
-			if !orphans[u.ToolUseID] {
-				keep = append(keep, u)
-			}
-		}
-		content := a.Content
-		if strings.TrimSpace(content) == "" {
-			content = " "
-		}
-		out[i].AssistantResponseMessage = &assistantMessage{Content: content, ToolUses: keep}
-	}
-	return out
 }

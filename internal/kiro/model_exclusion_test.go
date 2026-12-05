@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AkkunYo/kiro4cpa-plugin/internal/config"
 	"github.com/AkkunYo/kiro4cpa-plugin/internal/models"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
@@ -15,7 +16,7 @@ import (
 func modelsForAuth(t *testing.T, host pluginapi.HostConfigSummary) []string {
 	t.Helper()
 	catalog := []models.UpstreamModel{{ModelID: "auto"}, {ModelID: "claude-sonnet-4.5"}, {ModelID: "claude-opus-4.8"}, {ModelID: "glm-5"}, {ModelID: "deepseek-3.2"}}
-	storage, _ := mergeCredential(withCatalog(map[string]any{}, catalog, time.Now()), Credential{AuthMethod: AuthMethodSocial, RefreshToken: "rt"})
+	storage, _ := mergeCredential(withCatalog(map[string]any{}, catalog, time.Now(), config.Get()), Credential{AuthMethod: AuthMethodSocial, RefreshToken: "rt"})
 	resp := callHandler[pluginapi.ModelResponse](t, pluginabi.MethodModelForAuth,
 		authModelRPC{AuthModelRequest: pluginapi.AuthModelRequest{StorageJSON: storage, Host: host}})
 	ids := make([]string, 0, len(resp.Models))
@@ -31,7 +32,7 @@ func TestAccountExclusionMatchesPanelAlias(t *testing.T) {
 		models.ProviderName: {{Name: "claude-sonnet-4.5", Alias: "claude-sonnet-4-5"}, {Name: "claude-sonnet-5.5", Alias: "claude-sonnet-5-5"}},
 	}}
 	catalog := []models.UpstreamModel{{ModelID: "claude-sonnet-4.5"}, {ModelID: "claude-sonnet-5.5"}}
-	storage, _ := mergeCredential(withCatalog(map[string]any{}, catalog, time.Now()), socialCred)
+	storage, _ := mergeCredential(withCatalog(map[string]any{}, catalog, time.Now(), config.Get()), socialCred)
 	for _, tc := range []struct {
 		name, rule string
 		want       []string
@@ -46,7 +47,7 @@ func TestAccountExclusionMatchesPanelAlias(t *testing.T) {
 				Attributes: map[string]string{"excluded_models": tc.rule}}
 			assertAccountModels(t, req, tc.want)
 			// The same provider aliases must not block another account.
-			freeStorage, _ := mergeCredential(withCatalog(map[string]any{}, catalog[:1], time.Now()), socialCred)
+			freeStorage, _ := mergeCredential(withCatalog(map[string]any{}, catalog[:1], time.Now(), config.Get()), socialCred)
 			assertAccountModels(t, pluginapi.AuthModelRequest{AuthID: "free", Host: host, StorageJSON: freeStorage}, []string{"claude-sonnet-4.5"})
 		})
 	}
@@ -72,7 +73,7 @@ func assertAccountModels(t *testing.T, req pluginapi.AuthModelRequest, want []st
 
 func TestAccountExclusionsRespectAliasScopeAndOverrides(t *testing.T) {
 	catalog := []models.UpstreamModel{{ModelID: "claude-sonnet-4.5"}, {ModelID: "claude-sonnet-5.5"}, {ModelID: "auto"}}
-	storage, _ := mergeCredential(withCatalog(map[string]any{}, catalog, time.Now()), socialCred)
+	storage, _ := mergeCredential(withCatalog(map[string]any{}, catalog, time.Now(), config.Get()), socialCred)
 	host := pluginapi.HostConfigSummary{
 		ExcludedModels: map[string][]string{models.ProviderName: {"auto"}},
 		OAuthModelAlias: map[string][]pluginapi.ModelAlias{
@@ -107,7 +108,7 @@ func TestAccountExclusionClearsWithoutReusingStoredSnapshot(t *testing.T) {
 		models.ProviderName: {{Name: "claude-sonnet-4.5", Alias: "sonnet-public"}},
 	}}
 	storage, _ := mergeCredential(withCatalog(map[string]any{"excluded_models": []string{"sonnet-public"}},
-		[]models.UpstreamModel{{ModelID: "claude-sonnet-4.5"}}, time.Now()), socialCred)
+		[]models.UpstreamModel{{ModelID: "claude-sonnet-4.5"}}, time.Now(), config.Get()), socialCred)
 	// CPA's latest attributes have cleared the rule while storage still carries
 	// an older snapshot. The plugin must not resurrect the removed exclusion.
 	assertAccountModels(t, pluginapi.AuthModelRequest{StorageJSON: storage, Host: host,

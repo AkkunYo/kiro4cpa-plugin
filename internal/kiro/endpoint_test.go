@@ -43,9 +43,9 @@ func TestGenerateURLRegion(t *testing.T) {
 		cred Credential
 		want string
 	}{
-		{Credential{ProfileArn: "arn:aws:codewhisperer:eu-central-1:1:profile/X"}, "https://q.eu-central-1.amazonaws.com/generateAssistantResponse"},
-		{Credential{APIRegion: "us-west-2", ProfileArn: "arn:aws:codewhisperer:eu-central-1:1:profile/X"}, "https://q.us-west-2.amazonaws.com/generateAssistantResponse"},
-		{Credential{ProfileArn: "arn:aws:codewhisperer:evil.com:1:profile/X"}, "https://q.us-east-1.amazonaws.com/generateAssistantResponse"},
+		{Credential{ProfileArn: "arn:aws:codewhisperer:eu-central-1:1:profile/X"}, "https://runtime.eu-central-1.kiro.dev/generateAssistantResponse"},
+		{Credential{APIRegion: "us-west-2", ProfileArn: "arn:aws:codewhisperer:eu-central-1:1:profile/X"}, "https://runtime.us-west-2.kiro.dev/generateAssistantResponse"},
+		{Credential{ProfileArn: "arn:aws:codewhisperer:evil.com:1:profile/X"}, "https://runtime.us-east-1.kiro.dev/generateAssistantResponse"},
 	}
 	for _, tc := range cases {
 		got, err := generateURL(tc.cred, cfg)
@@ -56,11 +56,11 @@ func TestGenerateURLRegion(t *testing.T) {
 }
 
 func TestListModelsURL(t *testing.T) {
-	got := listModelsURL(Credential{AuthRegion: "eu-west-1", ProfileArn: "arn:a/b"}, "tok")
-	if got != "https://q.eu-central-1.amazonaws.com/ListAvailableModels?nextToken=tok&origin=AI_EDITOR&profileArn=arn%3Aa%2Fb" {
+	got := listModelsURL(Credential{AuthRegion: "eu-west-1", ProfileArn: "arn:a/b"}, config.Get(), "tok")
+	if got != "https://management.eu-central-1.kiro.dev/ListAvailableModels?nextToken=tok&origin=AI_EDITOR&profileArn=arn%3Aa%2Fb" {
 		t.Fatalf("got %s", got)
 	}
-	if got := listModelsURL(Credential{AuthRegion: "ap-southeast-1"}, ""); got != "https://q.us-east-1.amazonaws.com/ListAvailableModels?origin=AI_EDITOR" {
+	if got := listModelsURL(Credential{AuthRegion: "ap-southeast-1"}, config.Get(), ""); got != "https://management.us-east-1.kiro.dev/ListAvailableModels?origin=AI_EDITOR" {
 		t.Fatalf("got %s", got)
 	}
 }
@@ -91,7 +91,7 @@ func TestHeadersTokenTypeAndBearer(t *testing.T) {
 	if api["tokentype"][0] != "API_KEY" || api["Authorization"][0] != "Bearer ksk_1" {
 		t.Fatalf("api key headers %v", api)
 	}
-	ext := runtimeHeaders(Credential{AuthMethod: AuthMethodExternalIDP, AccessToken: "at", RefreshToken: "rt"}, cfg)
+	ext := managementHeaders(Credential{AuthMethod: AuthMethodExternalIDP, AccessToken: "at", RefreshToken: "rt"}, cfg, usageAPIClientVersion)
 	if ext["tokentype"][0] != "EXTERNAL_IDP" {
 		t.Fatalf("external idp headers %v", ext)
 	}
@@ -99,7 +99,7 @@ func TestHeadersTokenTypeAndBearer(t *testing.T) {
 	if _, ok := social["tokentype"]; ok || social["Authorization"][0] != "Bearer at" {
 		t.Fatalf("social headers %v", social)
 	}
-	if !strings.HasSuffix(social["user-agent"][0], "KiroIDE-1.4.5-0b57ce32592129d9e832f82147ef2a6cea350b58ca1e0596cfa331778daf69ff") {
+	if !strings.HasSuffix(social["user-agent"][0], "KiroIDE-"+cfg.ClientVersion+"-0b57ce32592129d9e832f82147ef2a6cea350b58ca1e0596cfa331778daf69ff") {
 		t.Fatalf("user-agent %s", social["user-agent"][0])
 	}
 }

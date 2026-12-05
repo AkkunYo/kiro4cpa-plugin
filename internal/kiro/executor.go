@@ -46,6 +46,7 @@ func prepareExecution(request []byte) (executorRPC, Credential, convertedRequest
 	if err != nil {
 		return req, cred, conv, wire.ErrorStatus("invalid_request", err.Error(), http.StatusBadRequest, false), nil
 	}
+	conv.applyClientReasoning(req)
 	return req, cred, conv, nil, nil
 }
 

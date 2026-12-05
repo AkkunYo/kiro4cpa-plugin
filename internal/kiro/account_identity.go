@@ -39,12 +39,15 @@ func resolveAccountIdentity(c Credential, cfg config.PluginConfig, now time.Time
 		}
 		c = refreshed
 	}
+	version := usageAPIClientVersion
 	for _, region := range restRegionCandidates(c) {
-		resp, err := hostHTTPDo(hostapi.HTTPRequest{
-			Method:  http.MethodGet,
-			URL:     identityURL(c, region),
-			Headers: runtimeHeaders(c, cfg),
+		resp, err := sendUsageRequest(c, cfg, &version, hostapi.HTTPRequest{
+			Method: http.MethodGet,
+			URL:    identityURL(c, cfg, region),
 		})
+		if err == nil && unsupportedManagementVersion(resp.StatusCode, resp.Body) {
+			break
+		}
 		if err != nil || resp.StatusCode != http.StatusOK {
 			continue
 		}
@@ -60,7 +63,7 @@ func resolveAccountIdentity(c Credential, cfg config.PluginConfig, now time.Time
 	return c
 }
 
-func identityURL(c Credential, region string) string {
+func identityURL(c Credential, cfg config.PluginConfig, region string) string {
 	q := url.Values{
 		"origin":          {"AI_EDITOR"},
 		"resourceType":    {"AGENTIC_REQUEST"},
@@ -69,7 +72,7 @@ func identityURL(c Credential, region string) string {
 	if arn := effectiveProfileARN(c); arn != "" {
 		q.Set("profileArn", arn)
 	}
-	return fmt.Sprintf("https://q.%s.amazonaws.com/getUsageLimits?%s", region, q.Encode())
+	return "https://" + apiHost(cfg, region, true) + "/getUsageLimits?" + q.Encode()
 }
 
 // accountKey identifies the account behind a credential, or "" when unknown.

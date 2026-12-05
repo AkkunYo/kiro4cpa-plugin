@@ -55,6 +55,7 @@ func getRegistration() registration {
 			Logo:             logoDataURI(),
 			ConfigFields: []pluginapi.ConfigField{
 				{Name: "enabled", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Enable Kiro plugin"},
+				{Name: "api_domain", Type: pluginapi.ConfigFieldTypeString, Description: "Upstream domain: kiro (default) or amazonaws (legacy)"},
 				{Name: "default_region", Type: pluginapi.ConfigFieldTypeString, Description: "Default AWS Region"},
 				{Name: "client_version", Type: pluginapi.ConfigFieldTypeString, Description: "Kiro IDE version reported in User-Agent"},
 				{Name: "os_version", Type: pluginapi.ConfigFieldTypeString, Description: "OS reported in User-Agent, e.g. darwin#24.6.0"},
@@ -259,7 +260,7 @@ func handleAuthRefresh(request []byte) ([]byte, error) {
 	catalog, errList := fetchModelCatalog(refreshed, cfg, req.HostCallbackID)
 	switch {
 	case errList == nil:
-		fields = withCatalog(fields, catalog, now)
+		fields = withCatalog(fields, catalog, now, cfg)
 		if blockedNoteSet(fields) {
 			// Kiro serves the account again; the user re-enables it in the panel.
 			delete(fields, blockedAtKey)
@@ -269,7 +270,7 @@ func handleAuthRefresh(request []byte) ([]byte, error) {
 				metadata["note"] = ""
 			}
 		}
-	case isAccountBlocked(errList):
+	case isAccountBlocked(errList) && cfg.EffectiveAPIDomain() == config.Get().EffectiveAPIDomain():
 		log.Printf("kiro4cpa: Kiro rejected account %s, disabling it: %v", req.AuthID, errList)
 		fields, metadata = markAccountBlocked(fields, metadata, now)
 	default:

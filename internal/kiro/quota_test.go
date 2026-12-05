@@ -27,7 +27,7 @@ func TestQuotaFetchMapsUsageLimits(t *testing.T) {
 	resp := callHandler[pluginapi.QuotaFetchResponse](t, pluginabi.MethodQuotaFetch, quotaRequest())
 
 	r := (*seen)[0]
-	if r.Method != "GET" || r.HostCallbackID != "cb-q" || !strings.HasPrefix(r.URL, "https://q.us-east-1.amazonaws.com/getUsageLimits?") ||
+	if r.Method != "GET" || r.HostCallbackID != "cb-q" || !strings.HasPrefix(r.URL, "https://management.us-east-1.kiro.dev/getUsageLimits?") ||
 		!strings.Contains(r.URL, "resourceType=AGENTIC_REQUEST") || !strings.Contains(r.URL, "profileArn=arn%3Aaws") || r.Headers["Authorization"][0] != "Bearer at" {
 		t.Fatalf("request %+v", r)
 	}

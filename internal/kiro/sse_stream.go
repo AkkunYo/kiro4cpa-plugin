@@ -72,7 +72,7 @@ func (s *sseStream) handle(ev Event) []sseEvent {
 		}
 		if t := ev.Reasoning.Text; t != "" {
 			s.output.add(t)
-			if s.conv.Thinking {
+			if s.conv.Thinking || s.conv.NativeStreamThinking {
 				return s.thinking(t)
 			}
 		}

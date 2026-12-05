@@ -99,7 +99,7 @@ func handleQuotaFetch(request []byte) ([]byte, error) {
 // fetchUsageLimits tries each region, with and without the profile ARN, and
 // returns the first successful getUsageLimits body.
 func fetchUsageLimits(cred Credential, cfg config.PluginConfig, callbackID string) ([]byte, error) {
-	headers := runtimeHeaders(cred, cfg)
+	version := usageAPIClientVersion
 	regions := restRegionCandidates(cred)
 
 	type attempt struct {
@@ -117,12 +117,14 @@ func fetchUsageLimits(cred Credential, cfg config.PluginConfig, callbackID strin
 	var lastResp *hostapi.HTTPResponse
 	var lastErr error
 	for idx, att := range attempts {
-		resp, err := hostHTTPDo(hostapi.HTTPRequest{
+		resp, err := sendUsageRequest(cred, cfg, &version, hostapi.HTTPRequest{
 			HostCallbackID: callbackID,
 			Method:         http.MethodGet,
-			URL:            usageLimitsURLWith(cred, att.region, att.profileArn),
-			Headers:        headers,
+			URL:            usageLimitsURLWith(cred, cfg, att.region, att.profileArn),
 		})
+		if err == nil && unsupportedManagementVersion(resp.StatusCode, resp.Body) {
+			return nil, managementVersionError(version)
+		}
 		if err != nil {
 			lastErr = err
 			continue
@@ -157,11 +159,24 @@ func fetchUsageLimits(cred Credential, cfg config.PluginConfig, callbackID strin
 	return nil, errors.New("no available quota endpoint")
 }
 
-func usageLimitsURL(c Credential) string {
-	return usageLimitsURLWith(c, c.restRegion(), effectiveProfileARN(c))
+// A version rejection is independent of profile and region. Retry this URL
+// once and use the effective version for any later regional fallback.
+func sendUsageRequest(c Credential, cfg config.PluginConfig, version *string, req hostapi.HTTPRequest) (*hostapi.HTTPResponse, error) {
+	for {
+		req.Headers = managementHeaders(c, cfg, *version)
+		resp, err := hostHTTPDo(req)
+		if err != nil || *version == cfg.ClientVersion || !unsupportedManagementVersion(resp.StatusCode, resp.Body) {
+			return resp, err
+		}
+		*version = cfg.ClientVersion
+	}
 }
 
-func usageLimitsURLWith(c Credential, region, profileArn string) string {
+func usageLimitsURL(c Credential, cfg config.PluginConfig) string {
+	return usageLimitsURLWith(c, cfg, c.restRegion(), effectiveProfileARN(c))
+}
+
+func usageLimitsURLWith(c Credential, cfg config.PluginConfig, region, profileArn string) string {
 	q := url.Values{"origin": {"AI_EDITOR"}, "resourceType": {"AGENTIC_REQUEST"}}
 	if profileArn != "" {
 		q.Set("profileArn", profileArn)
@@ -169,7 +184,7 @@ func usageLimitsURLWith(c Credential, region, profileArn string) string {
 	if region == "" {
 		region = c.restRegion()
 	}
-	return fmt.Sprintf("https://q.%s.amazonaws.com/getUsageLimits?%s", region, q.Encode())
+	return "https://" + apiHost(cfg, region, true) + "/getUsageLimits?" + q.Encode()
 }
 
 func quotaResponse(l usageLimits) pluginapi.QuotaFetchResponse {

@@ -2,6 +2,26 @@ package config
 
 import "testing"
 
+func TestAPIDomainDefaultsAndRollback(t *testing.T) {
+	t.Cleanup(func() { _ = UpdateFromYAML([]byte("{}")) })
+	for _, domain := range []string{"", "amazonaws", "kiro"} {
+		if err := UpdateFromYAML([]byte("api_domain: " + domain)); err != nil {
+			t.Fatal(err)
+		}
+		want := domain
+		if want == "" {
+			want = "kiro"
+		}
+		if got := Get().EffectiveAPIDomain(); got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	}
+	before := Get()
+	if err := UpdateFromYAML([]byte("api_domain: runtime.evil.example")); err == nil || Get() != before {
+		t.Fatal("invalid domain must fail without changing the active config")
+	}
+}
+
 func TestUpdateFromYAMLReadsPluginBlock(t *testing.T) {
 	if err := UpdateFromYAML([]byte("enabled: true\npriority: 0\nclient_version: 2.0.0\nos_version: \"\"\n")); err != nil {
 		t.Fatal(err)

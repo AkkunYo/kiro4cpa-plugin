@@ -72,7 +72,7 @@ func TestExecuteNonStreamBuildsClaudeMessage(t *testing.T) {
 	}
 	var sent kiroPayload
 	_ = json.Unmarshal((*seen)[0].Body, &sent)
-	if (*seen)[0].URL != "https://q.us-east-1.amazonaws.com/generateAssistantResponse" || (*seen)[0].HostCallbackID != "cb-1" ||
+	if (*seen)[0].URL != "https://runtime.us-east-1.kiro.dev/generateAssistantResponse" || (*seen)[0].HostCallbackID != "cb-1" ||
 		sent.ConversationState.CurrentMessage.UserInputMessage.ModelID != "claude-haiku-4.5" {
 		t.Fatalf("upstream request %s %s", (*seen)[0].URL, (*seen)[0].Body)
 	}

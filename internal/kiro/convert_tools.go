@@ -15,16 +15,35 @@ const (
 
 func convertTools(tools []claudeTool, toolNames map[string]string) []kiroTool {
 	out := make([]kiroTool, 0, len(tools))
+	seen := make(map[string]bool, len(tools))
 	for _, t := range tools {
+		name := mapToolName(t.Name, toolNames)
+		key := strings.ToLower(name)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
 		desc := t.Description
 		if utf8.RuneCountInString(desc) > maxDescriptionRune {
 			desc = string([]rune(desc)[:maxDescriptionRune])
 		}
-		spec := kiroToolSpec{Name: mapToolName(t.Name, toolNames), Description: desc}
+		spec := kiroToolSpec{Name: name, Description: desc}
 		spec.InputSchema.JSON = normalizeSchema(t.InputSchema)
 		out = append(out, kiroTool{ToolSpecification: spec})
 	}
 	return out
+}
+
+// Apply the same wire ID to both sides of a replayed call, including an
+// explicitly empty ID. A missing ID is a malformed block, not an empty ID.
+func historyToolID(id string) string {
+	if len(id) > 0 && len(id) <= 64 && strings.IndexFunc(id, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-')
+	}) < 0 {
+		return id
+	}
+	sum := sha256.Sum256([]byte(id))
+	return "toolu_" + hex.EncodeToString(sum[:29])
 }
 
 // normalizeSchema guarantees the object/properties/required/additionalProperties

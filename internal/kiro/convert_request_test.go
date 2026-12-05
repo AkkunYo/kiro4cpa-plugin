@@ -51,7 +51,7 @@ func TestConvertClaudeCodeTurn(t *testing.T) {
 	cur := st.CurrentMessage.UserInputMessage
 	ctx := cur.UserInputMessageContext
 	if cur.Content != "now?" || cur.Origin != "AI_EDITOR" || ctx.EnvState == nil || len(ctx.ToolResults) != 1 ||
-		ctx.ToolResults[0].Content[0].Text != "hello" || ctx.ToolResults[0].Status != "success" {
+		string(ctx.ToolResults[0].Content[0]["text"]) != `"hello"` || ctx.ToolResults[0].Status != "success" {
 		t.Fatalf("current %+v ctx %+v", cur, ctx)
 	}
 	if len(ctx.Tools) != 2 || ctx.Tools[1].ToolSpecification.Description != "write" ||

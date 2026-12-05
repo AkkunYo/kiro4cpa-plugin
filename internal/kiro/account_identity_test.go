@@ -31,7 +31,7 @@ func TestResolveAccountIdentityReadsUserInfo(t *testing.T) {
 
 func TestResolveAccountIdentityFallsBackToNextRegion(t *testing.T) {
 	seen := stubHTTP(t, func(r hostapi.HTTPRequest) (*hostapi.HTTPResponse, error) {
-		if strings.Contains(r.URL, "q.us-east-1.") {
+		if strings.Contains(r.URL, "management.us-east-1.") {
 			return &hostapi.HTTPResponse{StatusCode: 403, Body: []byte(`{}`)}, nil
 		}
 		return ok(`{"userInfo":{"userId":"u-eu"}}`)

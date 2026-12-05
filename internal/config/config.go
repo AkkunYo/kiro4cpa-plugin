@@ -10,6 +10,7 @@ import (
 
 type PluginConfig struct {
 	Enabled       bool   `yaml:"enabled"` // read by the CPA host itself
+	APIDomain     string `yaml:"api_domain"`
 	DefaultRegion string `yaml:"default_region"`
 	ClientVersion string `yaml:"client_version"`
 	OSVersion     string `yaml:"os_version"`
@@ -22,8 +23,9 @@ type PluginConfig struct {
 
 var defaults = PluginConfig{
 	Enabled:          true,
+	APIDomain:        "kiro",
 	DefaultRegion:    "us-east-1",
-	ClientVersion:    "1.4.5",
+	ClientVersion:    "1.6.42",
 	OSVersion:        "darwin#24.6.0",
 	NodeVersion:      "22.22.0",
 	MinTokenInterval: "1s",
@@ -53,6 +55,9 @@ func UpdateFromYAML(raw []byte) error {
 		return err
 	}
 	cfg = cfg.withDefaults()
+	if cfg.APIDomain != "kiro" && cfg.APIDomain != "amazonaws" {
+		return fmt.Errorf("invalid api_domain %q: use kiro or amazonaws", cfg.APIDomain)
+	}
 	// A rejected block keeps the previous configuration; failing here surfaces
 	// the typo in CPA's log instead of silently pacing with something else.
 	if _, err := cfg.Durations(); err != nil {
@@ -65,6 +70,7 @@ func UpdateFromYAML(raw []byte) error {
 }
 
 func (c PluginConfig) withDefaults() PluginConfig {
+	c.APIDomain = c.EffectiveAPIDomain()
 	if c.DefaultRegion == "" {
 		c.DefaultRegion = defaults.DefaultRegion
 	}
@@ -87,6 +93,14 @@ func (c PluginConfig) withDefaults() PluginConfig {
 		c.SuspendCooldown = defaults.SuspendCooldown
 	}
 	return c
+}
+
+// EffectiveAPIDomain also applies the default to directly constructed configs.
+func (c PluginConfig) EffectiveAPIDomain() string {
+	if c.APIDomain == "" {
+		return "kiro"
+	}
+	return c.APIDomain
 }
 
 // Pacing carries the parsed per-credential limits.

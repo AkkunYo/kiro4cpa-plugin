@@ -86,7 +86,7 @@ func TestRefreshSocialRequestAndRotation(t *testing.T) {
 	if r.URL != "https://prod.us-east-1.auth.desktop.kiro.dev/refreshToken" || r.HostCallbackID != "cb-1" || string(r.Body) != `{"refreshToken":"rt-test"}` {
 		t.Fatalf("request %+v", r)
 	}
-	if ua := r.Headers["User-Agent"][0]; ua != "KiroIDE-1.4.5-0b57ce32592129d9e832f82147ef2a6cea350b58ca1e0596cfa331778daf69ff" {
+	if ua := r.Headers["User-Agent"][0]; ua != "KiroIDE-"+config.Get().ClientVersion+"-0b57ce32592129d9e832f82147ef2a6cea350b58ca1e0596cfa331778daf69ff" {
 		t.Fatalf("user-agent %s", ua)
 	}
 	if got.AccessToken != "at2" || got.RefreshToken != "rt2" || got.ProfileArn != "arn:keep" || got.ExpiresAt != "2026-10-20T13:00:00Z" {
@@ -204,7 +204,7 @@ func TestAuthRefreshKeepsCatalogWhenListingFails(t *testing.T) {
 		}
 		return ok(`{"accessToken":"at2","expiresIn":3600}`)
 	})
-	withOld := strings.Replace(kiroRsSocial, `"id":1,`, `"id":1,"kiro4cpa_models":{"fetchedAt":"x","models":[{"modelId":"auto"}]},`, 1)
+	withOld := strings.Replace(kiroRsSocial, `"id":1,`, `"id":1,"kiro4cpa_models":{"apiDomain":"kiro","fetchedAt":"x","models":[{"modelId":"auto"}]},`, 1)
 	resp := callHandler[pluginapi.AuthRefreshResponse](t, pluginabi.MethodAuthRefresh,
 		authRefreshRPC{AuthRefreshRequest: pluginapi.AuthRefreshRequest{StorageJSON: []byte(withOld)}})
 	fields, _ := decodeFields(resp.Auth.StorageJSON)

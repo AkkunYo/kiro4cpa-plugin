@@ -77,14 +77,12 @@ type kiroToolUse struct {
 }
 
 type kiroToolResult struct {
-	ToolUseID string     `json:"toolUseId"`
-	Content   []kiroText `json:"content"`
-	Status    string     `json:"status"`
+	ToolUseID string            `json:"toolUseId"`
+	Content   []toolResultBlock `json:"content"`
+	Status    string            `json:"status"`
 }
 
-type kiroText struct {
-	Text string `json:"text"`
-}
+type toolResultBlock map[string]json.RawMessage
 
 type kiroTool struct {
 	ToolSpecification kiroToolSpec `json:"toolSpecification"`
