@@ -243,10 +243,14 @@ func validIdCStartURL(raw string) bool {
 
 func trustedAWSURL(raw string) bool {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.User != nil {
+	if err != nil || u.Scheme != "https" || u.User != nil || (u.Port() != "" && u.Port() != "443") {
 		return false
 	}
 	host := strings.ToLower(u.Hostname())
+	// AWS device authorization also returns regional sign-in hosts.
+	if region, ok := strings.CutSuffix(host, ".signin.aws"); ok {
+		return validateRegion(region) == nil
+	}
 	return strings.HasSuffix(host, ".amazonaws.com") || strings.HasSuffix(host, ".awsapps.com")
 }
 
