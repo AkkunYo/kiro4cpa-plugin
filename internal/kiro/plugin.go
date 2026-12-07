@@ -264,7 +264,7 @@ func handleAuthRefresh(request []byte) ([]byte, error) {
 		if blockedNoteSet(fields) {
 			// Kiro serves the account again; the user re-enables it in the panel.
 			delete(fields, blockedAtKey)
-			if note, _ := fields["note"].(string); note == blockedNote {
+			if note, _ := fields["note"].(string); note == blockedNote || note == legacyBlockedNote {
 				// CPA merges metadata over the file, so clear rather than delete.
 				fields["note"] = ""
 				metadata["note"] = ""
@@ -365,12 +365,12 @@ func handleLoginPoll(request []byte) ([]byte, error) {
 	case session.Method == "":
 		return wire.OK(pluginapi.AuthLoginPollResponse{
 			Status:  pluginapi.AuthLoginStatusPending,
-			Message: "等待在 Kiro 登录页选择登录方式",
+			Message: "Choose a sign-in method on the Kiro sign-in page",
 		}), nil
 	}
 	return wire.OK(pluginapi.AuthLoginPollResponse{
 		Status:  pluginapi.AuthLoginStatusPending,
-		Message: "等待完成 Kiro 授权",
+		Message: "Waiting for Kiro authorization",
 	}), nil
 }
 

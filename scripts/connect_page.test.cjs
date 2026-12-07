@@ -110,14 +110,32 @@ test('slow poll cannot overlap another poll or a login action', async () => {
   release(response(pending())); await tick; assert.equal(p.polls(), 1);
 });
 test('terminal device failure offers a fresh panel login', async () => {
-  const p = page(() => response({status: 'error', error: 'AWS 授权超时', method: 'device-builder'})); await settle();
+  const p = page(() => response({status: 'error', error: 'AWS authorization timed out. Start sign-in again', method: 'device-builder'})); await settle();
   assert.equal(p.polls(), 0); assert.equal(p.get('btn-restart').classList.contains('hidden'), false);
-  assert.match(p.get('msg').textContent, /重新发起/);
+  assert.match(p.get('msg').textContent, /^AWS 授权已超时/);
 });
 test('invalid imports retain the validation warning after the host saves them', async () => {
-  const p = page(() => response({status: 'success', validation: 'invalid', warning: '凭据已失效', delivered: false})); await settle();
+  const p = page(() => response({status: 'success', validation: 'invalid', warning: 'Invalid credentials. Authorize the account again or import valid credentials', delivered: false})); await settle();
   assert.equal(p.get('msg').className, 'msg warn'); assert.match(p.get('msg').textContent, /凭据已失效/);
   assert.match(p.get('msg').textContent, /已保存/); assert.equal(p.polls(), 0);
+});
+test('server error prefixes follow the panel language and preserve provider details', async () => {
+  const detail = ': access_denied: provider detail';
+  for (const [language, prefix, expected] of [
+    ['en', 'Kiro sign-in failed', 'Kiro sign-in failed'],
+    ['en', 'Kiro 登录失败', 'Kiro sign-in failed'],
+    ['zh-CN', 'Kiro sign-in failed', 'Kiro 登录失败'],
+    ['zh-TW', 'Kiro sign-in failed', 'Kiro 登入失敗'],
+    ['zh-TW', 'Unknown provider error', 'Unknown provider error']
+  ]) {
+    const p = page(() => response({error: prefix + detail}, 400), true, {language}); await settle();
+    assert.equal(p.get('msg').textContent, expected + detail);
+  }
+});
+test('English import warnings use English punctuation after the host saves', async () => {
+  const warning = 'Could not verify credentials. Check the account status in the management panel';
+  const p = page(() => response({status: 'success', validation: 'unverified', warning}), true, {language: 'en'}); await settle();
+  assert.equal(p.get('msg').textContent, warning + '. Credentials saved. Return to the panel to view the account.');
 });
 test('expired session stops all future requests', async () => {
   const p = page(() => response({error: '登录会话不存在或已过期'}, 404)); await settle();
