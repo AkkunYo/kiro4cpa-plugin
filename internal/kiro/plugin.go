@@ -380,7 +380,11 @@ func buildLoginSuccessResponse(cred Credential, state string) pluginapi.AuthLogi
 	session, _ := getLoginSession(state)
 	// A failed import validation must not silently repeat a one-time refresh.
 	if session == nil || (session.Validation != "invalid" && session.Validation != "unverified") {
-		cred = resolveAccountIdentity(cred, config.Get(), now)
+		resolved, err := resolveEnterpriseProfile(cred, config.Get())
+		if err != nil {
+			return pluginapi.AuthLoginPollResponse{Status: pluginapi.AuthLoginStatusError, Message: err.Error()}
+		}
+		cred = resolveAccountIdentity(resolved, config.Get(), now)
 	}
 	// A repeated poll must reuse this identity: a rotated refresh token would
 	// fail a second lookup and fall back to a different file name.
