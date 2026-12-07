@@ -249,7 +249,36 @@
       "缺少登录会话": ["Missing sign-in session", "缺少登入工作階段"],
       "凭据已接收，正在等待 CPA 保存…": ["Credentials received. Waiting for CPA to save them…", "已收到憑證，正在等待 CPA 儲存…"],
       "凭据已保存，可返回管理面板查看账号。": ["Credentials saved. Return to the panel to view the account.", "憑證已儲存，可返回管理面板查看帳號。"],
-      "凭据保存失败": ["Failed to save credentials", "憑證儲存失敗"]
+      "凭据保存失败": ["Failed to save credentials", "憑證儲存失敗"],
+      "。": [". ", "。"],
+      // Login API errors and import warnings; provider details are left unchanged.
+      "授权请求正在处理中，请等待结果": ["An authorization request is already in progress. Wait for the result", "授權請求正在處理中，請等待結果"],
+      "登录会话不存在或已过期，请回到面板重新发起登录": ["Sign-in session not found or expired. Start a new sign-in session from the panel", "登入工作階段不存在或已過期，請回到面板重新登入"],
+      "该登录会话已使用其他方式，请回到面板重新发起登录": ["This sign-in session is already in use. Start a new sign-in session from the panel", "此登入工作階段已被使用，請回到面板重新登入"],
+      "请求内容过大": ["Request body is too large", "請求內容過大"],
+      "请求格式不正确": ["Invalid request format", "請求格式不正確"],
+      "Region 格式不正确": ["Invalid region format", "Region 格式不正確"],
+      "Start URL 应为 https://<目录>.awsapps.com/start": ["Start URL must have the form https://<directory>.awsapps.com/start", "Start URL 格式應為 https://<目錄>.awsapps.com/start"],
+      "不支持的登录方式": ["Unsupported sign-in method", "不支援的登入方式"],
+      "AWS 客户端注册失败": ["AWS client registration failed", "AWS 用戶端註冊失敗"],
+      "AWS 设备授权失败": ["AWS device authorization failed", "AWS 裝置授權失敗"],
+      "AWS 返回了不可信的授权地址": ["AWS returned an untrusted authorization URL", "AWS 傳回了不受信任的授權網址"],
+      "AWS 授权已超时，请重新发起登录": ["AWS authorization timed out. Start sign-in again", "AWS 授權已逾時，請重新登入"],
+      "AWS 授权失败": ["AWS authorization failed", "AWS 授權失敗"],
+      "生成登录参数失败": ["Failed to generate sign-in parameters", "無法產生登入參數"],
+      "请先点击“打开 Kiro 登录页”": ["Create a Kiro sign-in link first", "請先產生 Kiro 登入連結"],
+      "回调地址的 state 与本次登录不匹配，请重新打开 Kiro 登录页": ["The callback state does not match this session. Reopen the Kiro sign-in page", "回呼網址的 state 與本次登入不符，請重新開啟 Kiro 登入頁"],
+      "暂时无法验证凭据，请在管理面板检查账号状态": ["Could not verify credentials. Check the account status in the management panel", "暫時無法驗證憑證，請在管理面板檢查帳號狀態"],
+      "凭据已失效，请重新授权或导入有效凭据": ["Invalid credentials. Authorize the account again or import valid credentials", "憑證已失效，請重新授權或匯入有效憑證"],
+      "凭据内容过长": ["Credential field is too long", "憑證內容過長"],
+      "不支持的导入方式": ["Unsupported import method", "不支援的匯入方式"],
+      "请粘贴浏览器地址栏中完整的回调地址": ["Paste the full callback URL from the browser address bar", "請貼上瀏覽器網址列中的完整回呼網址"],
+      "回调地址路径不正确，应为 /oauth/callback": ["Invalid callback path; expected /oauth/callback or /signin/callback", "回呼網址路徑應為 /oauth/callback 或 /signin/callback"],
+      "Kiro 登录失败": ["Kiro sign-in failed", "Kiro 登入失敗"],
+      "回调地址缺少 code": ["Missing code in the callback URL", "回呼網址缺少 code"],
+      "Kiro token 交换失败": ["Kiro token exchange failed", "Kiro 權杖交換失敗"],
+      "解析 Kiro token 响应失败": ["Failed to parse the Kiro token response", "無法解析 Kiro 權杖回應"],
+      "Kiro token 响应缺少 accessToken 或 refreshToken": ["Kiro token response is missing accessToken or refreshToken", "Kiro 權杖回應缺少 accessToken 或 refreshToken"]
     };
     var language = 'zh-CN';
     var media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
@@ -266,6 +295,12 @@
       var entry = translations[message];
       var text = !entry || language === 'zh-CN' ? message : entry[language === 'zh-TW' ? 1 : 0];
       return text.replace(/\{(\w+)\}/g, function (match, key) { return values && key in values ? String(values[key]) : match; });
+    }
+    function backendText(message) {
+      if (!message) return message;
+      var prefix = message.split(': ', 1)[0];
+      var key = Object.keys(translations).find(function (key) { return key === prefix || translations[key][0] === prefix; });
+      return key ? t(key) + message.slice(prefix.length) : message;
     }
     function applyPreferences() {
       var theme = preference('cli-proxy-theme', 'theme');
@@ -368,6 +403,8 @@
       }
       var data = {};
       try { data = await res.json(); } catch (e) { throw new Error(t("服务端返回格式异常，请重新查询状态")); }
+      if (typeof data.error === 'string') data.error = backendText(data.error);
+      if (typeof data.warning === 'string') data.warning = backendText(data.warning);
       if (!res.ok) { var error = new Error(data.error || t("请求失败（HTTP {status}）", {status: res.status})); error.expired = res.status === 404; throw error; }
       return data;
     }
@@ -384,7 +421,7 @@
       $('countdown').textContent = '';
       var message = t("凭据已保存，可返回管理面板查看账号。");
       if (data.validation === 'valid') message = t("凭据验证成功。") + message;
-      if (data.warning) message = data.warning + '。' + message;
+      if (data.warning) message = data.warning + t('。') + message;
       show(data.warning ? 'warn' : 'ok', message);
       $('social-callback').value = ''; $('import-refresh').value = ''; $('import-client-secret').value = ''; $('import-api-key').value = '';
     }

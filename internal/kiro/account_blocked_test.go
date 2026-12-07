@@ -72,11 +72,13 @@ func TestRefreshDoesNotDisableOnOtherFailures(t *testing.T) {
 }
 
 func TestRefreshClearsBlockedNoteWhenKiroServesAgain(t *testing.T) {
-	storage := strings.Replace(kiroRsSocial, `{`, `{"note":"`+blockedNote+`","`+blockedAtKey+`":"2026-10-24T00:00:00Z",`, 1)
-	resp, fields := refreshWith(t, storage, func() (*hostapi.HTTPResponse, error) {
-		return ok(`{"models":[{"modelId":"auto","modelName":"Auto"}]}`)
-	})
-	if fields["note"] != "" || fields[blockedAtKey] != nil || resp.Auth.Metadata["note"] != "" {
-		t.Fatalf("note %v blockedAt %v meta %v", fields["note"], fields[blockedAtKey], resp.Auth.Metadata["note"])
+	for _, note := range []string{blockedNote, legacyBlockedNote} {
+		storage := strings.Replace(kiroRsSocial, `{`, `{"note":"`+note+`","`+blockedAtKey+`":"2026-10-24T00:00:00Z",`, 1)
+		resp, fields := refreshWith(t, storage, func() (*hostapi.HTTPResponse, error) {
+			return ok(`{"models":[{"modelId":"auto","modelName":"Auto"}]}`)
+		})
+		if fields["note"] != "" || fields[blockedAtKey] != nil || resp.Auth.Metadata["note"] != "" {
+			t.Fatalf("note %v blockedAt %v meta %v", fields["note"], fields[blockedAtKey], resp.Auth.Metadata["note"])
+		}
 	}
 }

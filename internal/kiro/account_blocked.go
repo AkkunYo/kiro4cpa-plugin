@@ -5,8 +5,10 @@ import "time"
 const (
 	// blockedNote is shown as the credential note in the management panel,
 	// the only free-text field CPA reads back from a plugin auth file.
-	blockedNote  = "Kiro 拒绝了该账号（HTTP 403 User is not authorized），可能已被封禁；确认解封后请手动启用"
-	blockedAtKey = "kiro4cpa_blocked_at"
+	blockedNote = "Kiro rejected this account (HTTP 403: User is not authorized). The account may be blocked. Re-enable it manually after access is restored."
+	// Recognize notes saved by older versions so recovery still clears them.
+	legacyBlockedNote = "Kiro 拒绝了该账号（HTTP 403 User is not authorized），可能已被封禁；确认解封后请手动启用"
+	blockedAtKey      = "kiro4cpa_blocked_at"
 )
 
 // markAccountBlocked disables the credential and records why. A note the user
@@ -16,7 +18,7 @@ func markAccountBlocked(fields, metadata map[string]any, now time.Time) (map[str
 	fields["disabled"] = true
 	fields[blockedAtKey] = now.UTC().Format(time.RFC3339)
 	metadata["disabled"] = true
-	if note, _ := fields["note"].(string); note == "" || note == blockedNote {
+	if note, _ := fields["note"].(string); note == "" || note == blockedNote || note == legacyBlockedNote {
 		fields["note"] = blockedNote
 		metadata["note"] = blockedNote
 	}
