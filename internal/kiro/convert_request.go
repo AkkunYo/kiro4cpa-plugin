@@ -15,11 +15,35 @@ var errNoMessages = errors.New("request has no user message")
 
 type convertedRequest struct {
 	Payload              kiroPayload
-	ModelID              string
+	ModelID              string // normalized upstream Kiro ID
+	ResponseModel        string // client-visible name for response.model
 	Thinking             bool
 	NativeStreamThinking bool              // OpenAI streams also expose unsolicited native reasoning.
 	ToolNames            map[string]string // shortened Kiro name -> client name
 	InputTokens          int
+}
+
+// responseModel keeps the client's spelling in responses. Older callers that
+// only set ModelID keep returning the normalized upstream ID.
+func (c convertedRequest) responseModel() string {
+	if c.ResponseModel != "" {
+		return c.ResponseModel
+	}
+	return c.ModelID
+}
+
+// requestedResponseModel prefers the client body over CPA's rewritten payload
+// model, which may already be the upstream alias or a normalized ID.
+func requestedResponseModel(original []byte, fallback string) string {
+	var body struct {
+		Model string `json:"model"`
+	}
+	if json.Unmarshal(original, &body) == nil {
+		if model := strings.TrimSpace(body.Model); model != "" {
+			return model
+		}
+	}
+	return fallback
 }
 
 func convertClaudeRequest(raw []byte, cred Credential) (convertedRequest, error) {
