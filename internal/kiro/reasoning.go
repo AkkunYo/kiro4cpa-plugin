@@ -1,13 +1,47 @@
 package kiro
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/AkkunYo/kiro4cpa-plugin/internal/models"
 )
 
-// Capability rules follow kiro.rs v0.9.9. Unknown models keep the existing
-// prompt-only behavior rather than receiving fields their schema may reject.
+var claudeEffortOrder = []string{"low", "medium", "high", "xhigh", "max"}
+
+// An absent or malformed optional schema must not discard the model list.
+func schemaEfforts(schema any) []string {
+	for _, key := range []string{"properties", "output_config", "properties", "effort", "enum"} {
+		obj, _ := schema.(map[string]any)
+		schema = obj[key]
+	}
+	values, _ := schema.([]any)
+	var levels []string
+	for _, value := range values {
+		level, _ := value.(string)
+		if slices.Contains(claudeEffortOrder, level) && !slices.Contains(levels, level) {
+			levels = append(levels, level)
+		}
+	}
+	return levels
+}
+
+// Prefer the closest supported level at or below the request. If the request
+// is below every advertised level, use the lowest available one.
+func supportedEffort(effort string, levels []string) string {
+	best := ""
+	for _, level := range claudeEffortOrder {
+		if slices.Contains(levels, level) {
+			best = level
+		}
+		if best != "" && slices.Index(claudeEffortOrder, level) >= slices.Index(claudeEffortOrder, effort) {
+			break
+		}
+	}
+	return best
+}
+
+// Static capabilities follow kiro.rs v0.9.9 when no usable schema is available.
 func usesGPTReasoning(model string) bool {
 	switch strings.ToLower(model) {
 	case "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna":
@@ -33,7 +67,7 @@ func supportsNativeReasoning(model string) bool {
 	return false
 }
 
-func reasoningEffort(req claudeRequest, model string) string {
+func reasoningEffort(req claudeRequest, model string, levels []string) string {
 	effort := ""
 	if req.OutputConfig != nil {
 		effort = strings.ToLower(strings.TrimSpace(req.OutputConfig.Effort))
@@ -63,6 +97,11 @@ func reasoningEffort(req claudeRequest, model string) string {
 	default:
 		effort = "high"
 	}
+	if len(levels) > 0 {
+		if selected := supportedEffort(effort, levels); selected != "" {
+			return selected
+		}
+	}
 	if effort == "xhigh" {
 		switch strings.ToLower(model) {
 		case "claude-opus-4.6", "claude-sonnet-4.6", "claude-opus-4.5", "claude-sonnet-4.5", "claude-haiku-4.5":
@@ -75,19 +114,22 @@ func reasoningEffort(req claudeRequest, model string) string {
 	return effort
 }
 
-func nativeReasoningFields(req claudeRequest, model string, suffixThinking bool) *additionalModelRequestFields {
-	if !supportsNativeReasoning(model) || req.Thinking != nil && req.Thinking.Type == "disabled" {
+func nativeReasoningFields(req claudeRequest, model string, suffixThinking bool, fields map[string]any) *additionalModelRequestFields {
+	if req.Thinking != nil && req.Thinking.Type == "disabled" {
 		return nil
 	}
-	enabled := suffixThinking || req.Thinking != nil && (req.Thinking.Type == "enabled" || req.Thinking.Type == "adaptive")
-	if !enabled && (req.OutputConfig == nil || strings.TrimSpace(req.OutputConfig.Effort) == "") {
+	if !thinkingEnabled(req, suffixThinking) && (req.OutputConfig == nil || strings.TrimSpace(req.OutputConfig.Effort) == "") {
 		return nil
 	}
 	// Opus 4.6 accepts the native field only for explicitly adaptive requests.
 	if strings.EqualFold(model, "claude-opus-4.6") && (req.Thinking == nil || req.Thinking.Type != "adaptive") {
 		return nil
 	}
-	config := &reasoningConfig{Effort: reasoningEffort(req, model)}
+	levels := catalogEfforts(fields, model)
+	if len(levels) == 0 && !supportsNativeReasoning(model) {
+		return nil
+	}
+	config := &reasoningConfig{Effort: reasoningEffort(req, model, levels)}
 	if usesGPTReasoning(model) || strings.EqualFold(model, "grok-4.7") {
 		return &additionalModelRequestFields{Reasoning: config}
 	}

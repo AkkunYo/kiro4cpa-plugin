@@ -23,6 +23,7 @@ type UpstreamModel struct {
 	Description         string       `json:"description,omitempty"`
 	TokenLimits         *TokenLimits `json:"tokenLimits,omitempty"`
 	SupportedInputTypes []string     `json:"supportedInputTypes,omitempty"`
+	SupportedEfforts    []string     `json:"supportedEfforts,omitempty"`
 }
 
 type TokenLimits struct {
@@ -93,7 +94,7 @@ func modelInfo(id string, m UpstreamModel) pluginapi.ModelInfo {
 		SupportedGenerationMethods: []string{"generateContent", "chat"},
 		SupportedInputModalities:   inputModalities(m.SupportedInputTypes),
 		SupportedOutputModalities:  []string{"text"},
-		Thinking:                   thinkingSupport(isClaude),
+		Thinking:                   thinkingSupport(isClaude, m.SupportedEfforts),
 		UserDefined:                true,
 	}
 }
@@ -109,7 +110,7 @@ func inputModalities(types []string) []string {
 	return out
 }
 
-func thinkingSupport(enabled bool) *pluginapi.ThinkingSupport {
+func thinkingSupport(enabled bool, levels []string) *pluginapi.ThinkingSupport {
 	if !enabled {
 		return nil
 	}
@@ -118,5 +119,6 @@ func thinkingSupport(enabled bool) *pluginapi.ThinkingSupport {
 		Max:            MaxThinkingBudget,
 		ZeroAllowed:    true,
 		DynamicAllowed: true,
+		Levels:         levels,
 	}
 }

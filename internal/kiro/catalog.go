@@ -104,13 +104,20 @@ func fetchModelCatalogPages(c Credential, cfg config.PluginConfig, region, profi
 			return nil, classifyUpstream(resp.StatusCode, resp.Body)
 		}
 		var body struct {
-			Models    []models.UpstreamModel `json:"models"`
-			NextToken string                 `json:"nextToken"`
+			Models []struct {
+				models.UpstreamModel
+				Schema any `json:"additionalModelRequestFieldsSchema"`
+			} `json:"models"`
+			NextToken string `json:"nextToken"`
 		}
 		if err := json.Unmarshal(resp.Body, &body); err != nil {
 			return nil, fmt.Errorf("decode kiro models: %w", err)
 		}
-		all = append(all, body.Models...)
+		for _, entry := range body.Models {
+			// Store only the enum, not the full schema in every credential.
+			entry.SupportedEfforts = schemaEfforts(entry.Schema)
+			all = append(all, entry.UpstreamModel)
+		}
 		if body.NextToken == "" {
 			if len(all) == 0 {
 				return nil, errors.New("kiro returned an empty model list")
@@ -120,6 +127,19 @@ func fetchModelCatalogPages(c Credential, cfg config.PluginConfig, region, profi
 		nextToken = body.NextToken
 	}
 	return nil, fmt.Errorf("kiro model list exceeded %d pages", maxModelPages)
+}
+
+func catalogEfforts(fields map[string]any, modelID string) []string {
+	if !strings.HasPrefix(modelID, "claude-") {
+		return nil
+	}
+	catalog, _ := catalogFrom(fields)
+	for _, model := range catalog {
+		if strings.EqualFold(strings.TrimSpace(model.ModelID), modelID) {
+			return model.SupportedEfforts
+		}
+	}
+	return nil
 }
 
 type storedCatalog struct {

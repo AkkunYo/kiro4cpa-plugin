@@ -60,11 +60,11 @@ func TestToolReferenceValidation(t *testing.T) {
 		{"role":"assistant","content":[{"type":"tool_use","id":"a","name":"ToolSearch"}]},
 		{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":[%s]}]}]}`
 	for _, name := range []string{"unloaded", "read", "", " "} {
-		if _, err := convertClaudeRequest([]byte(fmt.Sprintf(req, fmt.Sprintf(`{"type":"tool_reference","tool_name":%q}`, name))), socialCred); err == nil {
+		if _, err := convertClaudeRequest([]byte(fmt.Sprintf(req, fmt.Sprintf(`{"type":"tool_reference","tool_name":%q}`, name))), socialCred, nil); err == nil {
 			t.Errorf("accepted invalid current reference %q", name)
 		}
 	}
-	if _, err := convertClaudeRequest([]byte(fmt.Sprintf(req, `{"type":"tool_reference"}`)), socialCred); err == nil {
+	if _, err := convertClaudeRequest([]byte(fmt.Sprintf(req, `{"type":"tool_reference"}`)), socialCred, nil); err == nil {
 		t.Fatal("accepted missing tool_name")
 	}
 	c := mustConvert(t, fmt.Sprintf(req, `{"type":"tool_reference","tool_name":"Read"}`))
@@ -133,7 +133,7 @@ func TestToolHistoryMatchesClientIDsBeforeMapping(t *testing.T) {
 	if len(st.History[0].AssistantResponseMessage.ToolUses) != 0 || len(st.CurrentMessage.UserInputMessage.UserInputMessageContext.ToolResults) != 0 {
 		t.Fatal("accepted an orphan that only matches after mapping")
 	}
-	if _, err := convertClaudeRequest([]byte(payload(turn(both, withResult(wire)+","+withResult(raw)))), socialCred); err == nil || !strings.Contains(err.Error(), "ambiguous tool IDs") {
+	if _, err := convertClaudeRequest([]byte(payload(turn(both, withResult(wire)+","+withResult(raw)))), socialCred, nil); err == nil || !strings.Contains(err.Error(), "ambiguous tool IDs") {
 		t.Fatalf("expected rejection for two matched IDs with one wire ID: %v", err)
 	}
 	st = mustConvert(t, payload(turn(withCall(raw, "mapped"), withResult(raw)), turn(withCall(wire, "literal"), withResult(wire)))).Payload.ConversationState

@@ -22,7 +22,7 @@ type convertedRequest struct {
 	InputTokens          int
 }
 
-func convertClaudeRequest(raw []byte, cred Credential) (convertedRequest, error) {
+func convertClaudeRequest(raw []byte, cred Credential, fields map[string]any) (convertedRequest, error) {
 	var req claudeRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return convertedRequest{}, fmt.Errorf("decode claude request: %w", err)
@@ -32,7 +32,11 @@ func convertClaudeRequest(raw []byte, cred Credential) (convertedRequest, error)
 	if len(messages) == 0 {
 		return convertedRequest{}, errNoMessages
 	}
-	prefix := thinkingPrefix(req, suffixThinking)
+	native := nativeReasoningFields(req, modelID, suffixThinking, fields)
+	prefix := ""
+	if native == nil {
+		prefix = thinkingPrefix(req, suffixThinking)
+	}
 
 	toolNames := map[string]string{}
 	tools := convertTools(req.Tools, toolNames)
@@ -59,7 +63,7 @@ func convertClaudeRequest(raw []byte, cred Credential) (convertedRequest, error)
 		History:             history,
 	}
 	return convertedRequest{
-		Payload:     kiroPayload{ConversationState: state, ProfileArn: streamingProfileARN(cred), AdditionalModelRequestFields: nativeReasoningFields(req, modelID, suffixThinking)},
+		Payload:     kiroPayload{ConversationState: state, ProfileArn: streamingProfileARN(cred), AdditionalModelRequestFields: native},
 		ModelID:     modelID,
 		Thinking:    thinkingEnabled(req, suffixThinking),
 		ToolNames:   toolNames,
@@ -79,9 +83,6 @@ func trimPrefill(messages []claudeMessage) []claudeMessage {
 
 func thinkingPrefix(req claudeRequest, suffixThinking bool) string {
 	modelID, _ := kiroModelID(req.Model)
-	if nativeReasoningFields(req, modelID, suffixThinking) != nil {
-		return ""
-	}
 	t := req.Thinking
 	if t != nil && t.Type == "disabled" {
 		return ""
@@ -90,7 +91,7 @@ func thinkingPrefix(req claudeRequest, suffixThinking bool) string {
 		return ""
 	}
 	if (t != nil && t.Type == "adaptive") || supportsNativeReasoning(modelID) {
-		return fmt.Sprintf("<thinking_mode>adaptive</thinking_mode><thinking_effort>%s</thinking_effort>", reasoningEffort(req, modelID))
+		return fmt.Sprintf("<thinking_mode>adaptive</thinking_mode><thinking_effort>%s</thinking_effort>", reasoningEffort(req, modelID, nil))
 	}
 	budget := defaultThinkingBudget
 	if t != nil && t.BudgetTokens > 0 {

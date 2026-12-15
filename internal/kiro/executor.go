@@ -38,11 +38,11 @@ func prepareExecution(request []byte) (executorRPC, Credential, convertedRequest
 	if err := json.Unmarshal(request, &req); err != nil {
 		return req, Credential{}, convertedRequest{}, nil, err
 	}
-	cred, _, err := decodeCredential(req.StorageJSON)
+	cred, fields, err := decodeCredential(req.StorageJSON)
 	if err != nil {
 		return req, cred, convertedRequest{}, wire.ErrorStatus("invalid_credential", err.Error(), http.StatusUnauthorized, false), nil
 	}
-	conv, err := convertClaudeRequest(req.Payload, cred)
+	conv, err := convertClaudeRequest(req.Payload, cred, fields)
 	if err != nil {
 		return req, cred, conv, wire.ErrorStatus("invalid_request", err.Error(), http.StatusBadRequest, false), nil
 	}

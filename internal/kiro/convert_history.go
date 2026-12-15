@@ -108,11 +108,8 @@ func mergeAssistants(messages []claudeMessage, toolNames map[string]string) *ass
 		}
 		uses = append(uses, a.ToolUses...)
 	}
-	content := strings.Join(parts, "\n\n")
-	if content == "" {
-		content = " "
-	}
-	return &assistantMessage{Content: content, ToolUses: uses, ReasoningContent: selectHistoryReasoning(messages)}
+	// Keep content present but empty: GPT can echo a space placeholder before tool calls.
+	return &assistantMessage{Content: strings.Join(parts, "\n\n"), ToolUses: uses, ReasoningContent: selectHistoryReasoning(messages)}
 }
 
 // Reasoning never becomes answer text; the merged turn carries its union separately.
@@ -135,9 +132,5 @@ func convertAssistant(m claudeMessage, toolNames map[string]string) assistantMes
 			uses = append(uses, kiroToolUse{ToolUseID: *b.ID, Name: mapToolName(b.Name, toolNames), Input: input})
 		}
 	}
-	content := text.String()
-	if content == "" {
-		content = " "
-	}
-	return assistantMessage{Content: content, ToolUses: uses, ReasoningContent: selectHistoryReasoning([]claudeMessage{m})}
+	return assistantMessage{Content: text.String(), ToolUses: uses, ReasoningContent: selectHistoryReasoning([]claudeMessage{m})}
 }

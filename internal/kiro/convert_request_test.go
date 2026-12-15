@@ -11,7 +11,7 @@ var socialCred = Credential{AuthMethod: AuthMethodSocial, AuthRegion: "us-east-1
 
 func mustConvert(t *testing.T, raw string) convertedRequest {
 	t.Helper()
-	c, err := convertClaudeRequest([]byte(raw), socialCred)
+	c, err := convertClaudeRequest([]byte(raw), socialCred, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestConvertMergesUserRunsAndClosesWithAssistant(t *testing.T) {
 }
 
 func TestConvertRejectsRequestWithoutUserMessage(t *testing.T) {
-	if _, err := convertClaudeRequest([]byte(`{"model":"auto","messages":[{"role":"assistant","content":"x"}]}`), socialCred); err == nil {
+	if _, err := convertClaudeRequest([]byte(`{"model":"auto","messages":[{"role":"assistant","content":"x"}]}`), socialCred, nil); err == nil {
 		t.Fatal("accepted a request with no user message")
 	}
 }
