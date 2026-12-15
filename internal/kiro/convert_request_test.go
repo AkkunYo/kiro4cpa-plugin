@@ -1,6 +1,7 @@
 package kiro
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -45,7 +46,7 @@ func TestConvertClaudeCodeTurn(t *testing.T) {
 		t.Fatalf("history %+v", st.History)
 	}
 	a := st.History[3].AssistantResponseMessage
-	if a.Content != " " || a.ReasoningContent != nil || len(a.ToolUses) != 1 || string(a.ToolUses[0].Input) != `{"p":"a.txt"}` {
+	if a.Content != "" || a.ReasoningContent != nil || len(a.ToolUses) != 1 || string(a.ToolUses[0].Input) != `{"p":"a.txt"}` {
 		t.Fatalf("assistant %+v", a)
 	}
 	cur := st.CurrentMessage.UserInputMessage
@@ -57,6 +58,33 @@ func TestConvertClaudeCodeTurn(t *testing.T) {
 	if len(ctx.Tools) != 2 || ctx.Tools[1].ToolSpecification.Description != "write" ||
 		string(ctx.Tools[0].ToolSpecification.InputSchema.JSON) != `{"additionalProperties":true,"properties":{"p":{"type":"string"}},"required":["p"],"type":"object"}` {
 		t.Fatalf("tools %+v", ctx.Tools)
+	}
+}
+
+func TestEmptyAssistantHistoryWire(t *testing.T) {
+	c := mustConvert(t, `{"model":"gpt-5.6-terra","messages":[
+		{"role":"user","content":"go"},
+		{"role":"assistant","content":[{"type":"thinking","thinking":"unsigned"}]},
+		{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Read","input":{}}]},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]},
+		{"role":"assistant","content":[{"type":"redacted_thinking","data":"c2VjcmV0"}]},
+		{"role":"user","content":"continue"}]}`)
+	history := c.Payload.ConversationState.History
+	for _, index := range []int{1, 3} {
+		raw, err := json.Marshal(history[index].AssistantResponseMessage)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if string(fields["content"]) != `""` {
+			t.Errorf("history[%d] should serialize empty content, got %s", index, raw)
+		}
+	}
+	if len(history[1].AssistantResponseMessage.ToolUses) != 1 || history[3].AssistantResponseMessage.ReasoningContent == nil {
+		t.Fatal("tool or redacted reasoning lost")
 	}
 }
 
