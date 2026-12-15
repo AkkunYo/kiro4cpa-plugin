@@ -82,14 +82,11 @@ func trimPrefill(messages []claudeMessage) []claudeMessage {
 }
 
 func thinkingPrefix(req claudeRequest, suffixThinking bool) string {
-	modelID, _ := kiroModelID(req.Model)
-	t := req.Thinking
-	if t != nil && t.Type == "disabled" {
-		return ""
-	}
 	if !thinkingEnabled(req, suffixThinking) {
 		return ""
 	}
+	modelID, _ := kiroModelID(req.Model)
+	t := req.Thinking
 	if (t != nil && t.Type == "adaptive") || supportsNativeReasoning(modelID) {
 		return fmt.Sprintf("<thinking_mode>adaptive</thinking_mode><thinking_effort>%s</thinking_effort>", reasoningEffort(req, modelID, nil))
 	}

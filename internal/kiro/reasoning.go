@@ -29,19 +29,19 @@ func schemaEfforts(schema any) []string {
 // Prefer the closest supported level at or below the request. If the request
 // is below every advertised level, use the lowest available one.
 func supportedEffort(effort string, levels []string) string {
+	target := slices.Index(claudeEffortOrder, effort)
 	best := ""
-	for _, level := range claudeEffortOrder {
+	for rank, level := range claudeEffortOrder {
 		if slices.Contains(levels, level) {
 			best = level
 		}
-		if best != "" && slices.Index(claudeEffortOrder, level) >= slices.Index(claudeEffortOrder, effort) {
+		if best != "" && rank >= target {
 			break
 		}
 	}
 	return best
 }
 
-// Static capabilities follow kiro.rs v0.9.9 when no usable schema is available.
 func usesGPTReasoning(model string) bool {
 	switch strings.ToLower(model) {
 	case "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna":
@@ -50,6 +50,7 @@ func usesGPTReasoning(model string) bool {
 	return false
 }
 
+// Static capabilities follow kiro.rs v0.9.9 when no usable schema is available.
 func supportsNativeReasoning(model string) bool {
 	model = strings.ToLower(model)
 	if usesGPTReasoning(model) || model == "grok-4.7" {
