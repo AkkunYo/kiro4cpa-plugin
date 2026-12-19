@@ -93,7 +93,8 @@ func DecodeEvent(f Frame) (Event, error) {
 	case "meteringEvent":
 		ev.Metering = &MeteringEvent{}
 		target = ev.Metering
-	case "metadataEvent":
+	case "metadataEvent", "messageMetadataEvent":
+		// Both event names carry the same upstream tokenUsage payload.
 		ev.Metadata = &MetadataEvent{}
 		target = ev.Metadata
 	default:
