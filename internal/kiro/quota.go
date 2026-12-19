@@ -76,13 +76,15 @@ func handleQuotaFetch(request []byte) ([]byte, error) {
 	if err != nil {
 		return wire.ErrorStatus("invalid_credential", err.Error(), http.StatusUnauthorized, false), nil
 	}
+	cfg := config.Get()
+	labels := quotaLabelsFor(cfg.QuotaLanguage)
 	body, err := withRefresh(req.refreshTarget(), cred, func(c Credential) ([]byte, error) {
-		return fetchUsageLimits(c, config.Get(), req.HostCallbackID)
+		return fetchUsageLimits(c, cfg, req.HostCallbackID)
 	})
 	if err != nil {
 		var up *UpstreamError
 		if errors.As(err, &up) && up.Kind == ErrTokenInvalid {
-			return wire.ErrorStatus("quota_auth_failed", "额度查询认证失败，请重新授权 Kiro 账号", http.StatusUnauthorized, false), nil
+			return wire.ErrorStatus("quota_auth_failed", labels.authFailed, http.StatusUnauthorized, false), nil
 		}
 		return upstreamErrorEnvelope(err), nil
 	}
@@ -91,9 +93,9 @@ func handleQuotaFetch(request []byte) ([]byte, error) {
 		return wire.ErrorStatus("upstream_error", "decode kiro usage limits: "+err.Error(), http.StatusBadGateway, true), nil
 	}
 	if len(limits.UsageBreakdownList) == 0 {
-		return wire.ErrorStatus("quota_unavailable", "Kiro 未返回用量数据，请稍后重试", http.StatusBadGateway, true), nil
+		return wire.ErrorStatus("quota_unavailable", labels.unavailable, http.StatusBadGateway, true), nil
 	}
-	return wire.OK(quotaResponse(limits)), nil
+	return wire.OK(quotaResponse(limits, labels)), nil
 }
 
 // fetchUsageLimits tries each region, with and without the profile ARN, and
@@ -187,7 +189,40 @@ func usageLimitsURLWith(c Credential, cfg config.PluginConfig, region, profileAr
 	return "https://" + apiHost(cfg, region, true) + "/getUsageLimits?" + q.Encode()
 }
 
-func quotaResponse(l usageLimits) pluginapi.QuotaFetchResponse {
+// CPA supplies no locale in QuotaFetchRequest. Keep labels consistent across
+// one response, even if the plugin configuration changes during the fetch.
+type quotaLabels struct {
+	monthly, trial, bonus, namedBonus, used, limit, exhausted string
+	authFailed, unavailable                                   string
+}
+
+func quotaLabelsFor(language string) quotaLabels {
+	switch language {
+	case "en":
+		return quotaLabels{
+			monthly: "Monthly", trial: "Free trial", bonus: "Bonus", namedBonus: "Bonus (%s)",
+			used: "Used", limit: "Limit", exhausted: " · Quota exhausted",
+			authFailed:  "Quota authentication failed. Authorize the Kiro account again",
+			unavailable: "Kiro returned no usage data. Try again later",
+		}
+	case "zh-TW":
+		return quotaLabels{
+			monthly: "月度", trial: "免費試用", bonus: "贈送", namedBonus: "贈送（%s）",
+			used: "已用", limit: "上限", exhausted: " · 額度已用完",
+			authFailed:  "額度查詢驗證失敗，請重新授權 Kiro 帳號",
+			unavailable: "Kiro 未傳回用量資料，請稍後重試",
+		}
+	default:
+		return quotaLabels{
+			monthly: "月度", trial: "免费试用", bonus: "赠送", namedBonus: "赠送（%s）",
+			used: "已用", limit: "上限", exhausted: "；额度已用完",
+			authFailed:  "额度查询认证失败，请重新授权 Kiro 账号",
+			unavailable: "Kiro 未返回用量数据，请稍后重试",
+		}
+	}
+}
+
+func quotaResponse(l usageLimits, labels quotaLabels) pluginapi.QuotaFetchResponse {
 	var out pluginapi.QuotaFetchResponse
 	if l.SubscriptionInfo != nil && l.SubscriptionInfo.SubscriptionTitle != "" {
 		out.Subscription = &pluginapi.QuotaSubscription{Plan: l.SubscriptionInfo.SubscriptionTitle}
@@ -196,39 +231,39 @@ func quotaResponse(l usageLimits) pluginapi.QuotaFetchResponse {
 		name := firstNonEmpty(it.DisplayName, it.ResourceType, "Credit")
 		key := strings.ToLower(firstNonEmpty(it.ResourceType, "credit"))
 		used, limit := it.Used, it.Limit
-		buckets := []pluginapi.QuotaBucket{quotaBucket("monthly", "月度", it.Used, it.Limit, it.NextDateReset)}
+		buckets := []pluginapi.QuotaBucket{labels.bucket("monthly", labels.monthly, it.Used, it.Limit, it.NextDateReset)}
 		if t := it.FreeTrialInfo; t != nil && t.Status == quotaActive && t.Limit > 0 {
 			used, limit = used+t.Used, limit+t.Limit
-			buckets = append(buckets, quotaBucket("free_trial", "免费试用", t.Used, t.Limit, t.Expiry))
+			buckets = append(buckets, labels.bucket("free_trial", labels.trial, t.Used, t.Limit, t.Expiry))
 		}
 		for _, b := range it.Bonuses {
 			if b.Status == quotaActive && b.Limit > 0 {
 				used, limit = used+b.Used, limit+b.Limit
-				label := "赠送"
+				label := labels.bonus
 				if b.DisplayName != "" {
-					label += "（" + b.DisplayName + "）"
+					label = fmt.Sprintf(labels.namedBonus, b.DisplayName)
 				}
-				buckets = append(buckets, quotaBucket(firstNonEmpty(b.DisplayName, "bonus"), label, b.Used, b.Limit, b.ExpiresAt))
+				buckets = append(buckets, labels.bucket(firstNonEmpty(b.DisplayName, "bonus"), label, b.Used, b.Limit, b.ExpiresAt))
 			}
 		}
 		// The summary is the total usable credit, as kiro.rs reports it.
 		out.Summary = append(out.Summary,
-			pluginapi.QuotaMetric{Key: key + "_used", Label: "已用", Value: used, Unit: name},
-			pluginapi.QuotaMetric{Key: key + "_limit", Label: "上限", Value: limit, Unit: name},
+			pluginapi.QuotaMetric{Key: key + "_used", Label: labels.used, Value: used, Unit: name},
+			pluginapi.QuotaMetric{Key: key + "_limit", Label: labels.limit, Value: limit, Unit: name},
 		)
 		out.Groups = append(out.Groups, pluginapi.QuotaGroup{DisplayName: name, Buckets: buckets})
 	}
 	return out
 }
 
-func quotaBucket(window, label string, used, limit, resetUnix float64) pluginapi.QuotaBucket {
+func (labels quotaLabels) bucket(window, label string, used, limit, resetUnix float64) pluginapi.QuotaBucket {
 	// The official panel uses Description as the row label. CPA's SDK drops
 	// unknown displayName fields, so keep the category and amounts concise here.
 	b := pluginapi.QuotaBucket{Window: window, Description: fmt.Sprintf("%s · %s / %s", label, trimFloat(used), trimFloat(limit))}
 	if limit > 0 {
 		b.RemainingFraction = max(0, min(1, 1-used/limit))
 		if used >= limit {
-			b.Description += "；额度已用完"
+			b.Description += labels.exhausted
 		}
 	}
 	if resetUnix > 0 {

@@ -75,6 +75,7 @@ plugins:
          enabled: true
          # 以下均为可选，括号内为默认值
          # api_domain: kiro           # kiro（默认）或 amazonaws（旧域名）
+         # quota_language: zh-CN     # 额度文案可选 zh-CN、zh-TW、en
          # default_region: us-east-1   # 凭据未指定 apiRegion、profileArn 中也没有区域时使用
          # client_version: 1.6.42      # User-Agent 中上报的 Kiro IDE 版本
          # os_version: darwin#24.6.0
@@ -85,6 +86,8 @@ plugins:
    ```
 
 3. 重启 CPA，日志中出现 `plugin registered plugin_id=kiro4cpa` 即加载成功。
+
+登录页跟随面板语言。CPA 的额度查询没有传递界面语言，所有用户共用插件的额度语言。设置 `quota_language: en` 或 `quota_language: zh-TW` 并重载配置即可切换额度标签与提示，默认保留简体中文。用量数值、重置时间及套餐名称不受影响。
 
 源码默认 `api_domain: kiro`：推理发往 `runtime.<region>.kiro.dev`，模型列表、额度与登录身份查询发往 `management.<region>.kiro.dev`。建议使用 `us-east-1` 或 `eu-central-1`；已有 `apiRegion`、Profile ARN 和认证区域配置保持原有优先级，其他区域是否可用由上游决定。Token 刷新地址不受此设置影响。
 

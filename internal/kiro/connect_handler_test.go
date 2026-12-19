@@ -98,11 +98,11 @@ func TestLoginStartReturnsConnectPageAndPollWaitsForMethod(t *testing.T) {
 		t.Fatalf("start %+v", start)
 	}
 	poll := callHandler[pluginapi.AuthLoginPollResponse](t, pluginabi.MethodAuthLoginPoll, pluginapi.AuthLoginPollRequest{State: start.State})
-	if poll.Status != pluginapi.AuthLoginStatusPending {
+	if poll.Status != pluginapi.AuthLoginStatusPending || poll.Message != "Choose a sign-in method on the Kiro sign-in page" {
 		t.Fatalf("poll %+v", poll)
 	}
 	gone := callHandler[pluginapi.AuthLoginPollResponse](t, pluginabi.MethodAuthLoginPoll, pluginapi.AuthLoginPollRequest{State: "nope"})
-	if gone.Status != pluginapi.AuthLoginStatusError {
+	if gone.Status != pluginapi.AuthLoginStatusError || !strings.Contains(gone.Message, "Sign-in session not found or expired") {
 		t.Fatalf("unknown state %+v", gone)
 	}
 }
@@ -227,6 +227,31 @@ func TestIdCDeviceLoginIsEnterprise(t *testing.T) {
 	cred := waitCompleted(t, state)
 	if startURL.Load() != "https://d-90660b1234.awsapps.com/start" || cred.Provider != ProviderEnterprise || cred.AuthRegion != "eu-central-1" {
 		t.Fatalf("credential %+v", cred)
+	}
+}
+
+func TestDeviceRouteReportsUntrustedAuthorizationURL(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/client/register":
+			_ = json.NewEncoder(w).Encode(RegisterClientResponse{ClientID: "cid", ClientSecret: "sec"})
+		case "/device_authorization":
+			_ = json.NewEncoder(w).Encode(StartDeviceAuthResponse{VerificationURI: "https://example.test/device"})
+		default:
+			t.Errorf("unexpected request to %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	original := newSSOOIDCClientFn
+	newSSOOIDCClientFn = func() *SSOOIDCClient { return newSSOOIDCClientForTest(server.URL) }
+	defer func() { newSSOOIDCClientFn = original }()
+
+	state := newSession(t)
+	status, body := callRoute(t, http.MethodPost, routeDevice, map[string]string{"state": state, "kind": "builder"}, nil)
+	poll := callHandler[pluginapi.AuthLoginPollResponse](t, pluginabi.MethodAuthLoginPoll, pluginapi.AuthLoginPollRequest{State: state})
+	const want = "AWS returned an untrusted authorization URL"
+	if status != http.StatusBadGateway || body["error"] != want || poll.Status != pluginapi.AuthLoginStatusError || poll.Message != want {
+		t.Fatalf("device %d %v; poll %+v", status, body, poll)
 	}
 }
 

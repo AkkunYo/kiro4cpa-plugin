@@ -56,6 +56,7 @@ func getRegistration() registration {
 			ConfigFields: []pluginapi.ConfigField{
 				{Name: "enabled", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Enable Kiro plugin"},
 				{Name: "api_domain", Type: pluginapi.ConfigFieldTypeString, Description: "Upstream domain: kiro (default) or amazonaws (legacy)"},
+				{Name: "quota_language", Type: pluginapi.ConfigFieldTypeString, Description: "Quota labels and errors in zh-CN (default), zh-TW or en"},
 				{Name: "default_region", Type: pluginapi.ConfigFieldTypeString, Description: "Default AWS Region"},
 				{Name: "client_version", Type: pluginapi.ConfigFieldTypeString, Description: "Kiro IDE version reported in User-Agent"},
 				{Name: "os_version", Type: pluginapi.ConfigFieldTypeString, Description: "OS reported in User-Agent, e.g. darwin#24.6.0"},
@@ -264,7 +265,7 @@ func handleAuthRefresh(request []byte) ([]byte, error) {
 		if blockedNoteSet(fields) {
 			// Kiro serves the account again; the user re-enables it in the panel.
 			delete(fields, blockedAtKey)
-			if note, _ := fields["note"].(string); note == blockedNote {
+			if note, _ := fields["note"].(string); note == blockedNote || note == legacyBlockedNote {
 				// CPA merges metadata over the file, so clear rather than delete.
 				fields["note"] = ""
 				metadata["note"] = ""
@@ -365,12 +366,12 @@ func handleLoginPoll(request []byte) ([]byte, error) {
 	case session.Method == "":
 		return wire.OK(pluginapi.AuthLoginPollResponse{
 			Status:  pluginapi.AuthLoginStatusPending,
-			Message: "等待在 Kiro 登录页选择登录方式",
+			Message: "Choose a sign-in method on the Kiro sign-in page",
 		}), nil
 	}
 	return wire.OK(pluginapi.AuthLoginPollResponse{
 		Status:  pluginapi.AuthLoginStatusPending,
-		Message: "等待完成 Kiro 授权",
+		Message: "Waiting for Kiro authorization",
 	}), nil
 }
 

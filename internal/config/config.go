@@ -11,6 +11,7 @@ import (
 type PluginConfig struct {
 	Enabled       bool   `yaml:"enabled"` // read by the CPA host itself
 	APIDomain     string `yaml:"api_domain"`
+	QuotaLanguage string `yaml:"quota_language"`
 	DefaultRegion string `yaml:"default_region"`
 	ClientVersion string `yaml:"client_version"`
 	OSVersion     string `yaml:"os_version"`
@@ -24,6 +25,7 @@ type PluginConfig struct {
 var defaults = PluginConfig{
 	Enabled:          true,
 	APIDomain:        "kiro",
+	QuotaLanguage:    "zh-CN",
 	DefaultRegion:    "us-east-1",
 	ClientVersion:    "1.6.42",
 	OSVersion:        "darwin#24.6.0",
@@ -58,6 +60,11 @@ func UpdateFromYAML(raw []byte) error {
 	if cfg.APIDomain != "kiro" && cfg.APIDomain != "amazonaws" {
 		return fmt.Errorf("invalid api_domain %q: use kiro or amazonaws", cfg.APIDomain)
 	}
+	switch cfg.QuotaLanguage {
+	case "zh-CN", "zh-TW", "en":
+	default:
+		return fmt.Errorf("invalid quota_language %q: use zh-CN, zh-TW or en", cfg.QuotaLanguage)
+	}
 	// A rejected block keeps the previous configuration; failing here surfaces
 	// the typo in CPA's log instead of silently pacing with something else.
 	if _, err := cfg.Durations(); err != nil {
@@ -71,6 +78,9 @@ func UpdateFromYAML(raw []byte) error {
 
 func (c PluginConfig) withDefaults() PluginConfig {
 	c.APIDomain = c.EffectiveAPIDomain()
+	if c.QuotaLanguage == "" {
+		c.QuotaLanguage = defaults.QuotaLanguage
+	}
 	if c.DefaultRegion == "" {
 		c.DefaultRegion = defaults.DefaultRegion
 	}

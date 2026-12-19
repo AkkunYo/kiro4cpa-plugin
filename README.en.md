@@ -75,6 +75,7 @@ Download `kiro4cpa_<version>_<os>_<arch>.zip` for your platform from [Releases](
          enabled: true
          # All of the following are optional; defaults in parentheses
          # api_domain: kiro           # kiro (default) or amazonaws (legacy)
+         # quota_language: en         # zh-CN (default), zh-TW or en
          # default_region: us-east-1   # used when the credential has no apiRegion and no region in profileArn
          # client_version: 1.6.42      # Kiro IDE version reported in the User-Agent
          # os_version: darwin#24.6.0
@@ -85,6 +86,8 @@ Download `kiro4cpa_<version>_<os>_<arch>.zip` for your platform from [Releases](
    ```
 
 3. Restart CPA. `plugin registered plugin_id=kiro4cpa` in the log means it loaded.
+
+The sign-in page follows the panel language. CPA does not send a locale with quota requests. To show English quota labels and messages for all users, set `quota_language: en` and reload the plugin configuration. The default is Simplified Chinese (`zh-CN`). Traditional Chinese (`zh-TW`) is also available. Usage values, reset times and plan names do not change.
 
 The source defaults to `api_domain: kiro`: inference uses `runtime.<region>.kiro.dev`; models, quotas and login identity queries use `management.<region>.kiro.dev`. Prefer `us-east-1` or `eu-central-1`. Existing `apiRegion`, Profile ARN and auth-region precedence is preserved; other regions depend on upstream availability. Token refresh endpoints are unaffected.
 

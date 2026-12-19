@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AkkunYo/kiro4cpa-plugin/internal/config"
 	"github.com/AkkunYo/kiro4cpa-plugin/internal/hostapi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
@@ -129,7 +130,7 @@ func TestQuotaIgnoresExpiredTrialAndBonus(t *testing.T) {
 	              {"displayName":"Launch","status":"ACTIVE","currentUsage":5,"usageLimit":20}]}]}`), &l); err != nil {
 		t.Fatal(err)
 	}
-	resp := quotaResponse(l)
+	resp := quotaResponse(l, quotaLabelsFor("zh-CN"))
 	if resp.Summary[0].Value != 5 || resp.Summary[1].Value != 70 {
 		t.Fatalf("summary %+v", resp.Summary)
 	}
@@ -143,7 +144,7 @@ func TestQuotaWithoutTrial(t *testing.T) {
 	var l usageLimits
 	_ = json.Unmarshal([]byte(`{"subscriptionInfo":{"subscriptionTitle":"KIRO PRO+"},
 	 "usageBreakdownList":[{"resourceType":"CREDIT","displayName":"Credit","currentUsageWithPrecision":654.88,"usageLimitWithPrecision":2000}]}`), &l)
-	resp := quotaResponse(l)
+	resp := quotaResponse(l, quotaLabelsFor("zh-CN"))
 	if resp.Subscription.Plan != "KIRO PRO+" || resp.Summary[0].Value != 654.88 || resp.Summary[1].Value != 2000 || len(resp.Groups[0].Buckets) != 1 {
 		t.Fatalf("resp %+v", resp)
 	}
@@ -162,7 +163,7 @@ func TestQuotaMissingUsageIsAnError(t *testing.T) {
 }
 
 func TestQuotaExhaustionDescription(t *testing.T) {
-	bucket := quotaBucket("monthly", "月度", 1000, 1000, 1796083200)
+	bucket := quotaLabelsFor("zh-CN").bucket("monthly", "月度", 1000, 1000, 1796083200)
 	if bucket.RemainingFraction != 0 || !strings.Contains(bucket.Description, "额度已用完") || bucket.ResetTime != "2026-12-01T00:00:00Z" {
 		t.Fatalf("bucket=%+v", bucket)
 	}
@@ -176,7 +177,7 @@ func TestQuotaLabelsSurviveHostRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	limits.UsageBreakdownList[0].Bonuses = []usageBonus{{DisplayName: "Welcome", Status: quotaActive, Used: 1, Limit: 10}, {Status: quotaActive, Limit: 5}}
-	raw, err := json.Marshal(quotaResponse(limits))
+	raw, err := json.Marshal(quotaResponse(limits, quotaLabelsFor("zh-CN")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,5 +192,43 @@ func TestQuotaLabelsSurviveHostRoundTrip(t *testing.T) {
 		if got := host.Groups[0].Buckets[i].Description; got != want {
 			t.Errorf("bucket %d: %q, want %q", i, got, want)
 		}
+	}
+}
+
+func TestQuotaLanguageThroughHost(t *testing.T) {
+	t.Cleanup(func() { _ = config.UpdateFromYAML([]byte("{}")) })
+	var limits usageLimits
+	if err := json.Unmarshal([]byte(usageLimitsBody), &limits); err != nil {
+		t.Fatal(err)
+	}
+	limits.UsageBreakdownList[0].Bonuses = []usageBonus{{DisplayName: "Welcome", Status: quotaActive, Used: 10, Limit: 10}}
+	body, _ := json.Marshal(limits)
+	stubHTTP(t, func(hostapi.HTTPRequest) (*hostapi.HTTPResponse, error) { return ok(string(body)) })
+	for _, tc := range []struct{ language, used, limit, monthly, trial, bonus, unavailable string }{
+		{"en", "Used", "Limit", "Monthly", "Free trial", "Bonus (Welcome) · 10 / 10 · Quota exhausted", "Kiro returned no usage data. Try again later"},
+		{"zh-TW", "已用", "上限", "月度", "免費試用", "贈送（Welcome） · 10 / 10 · 額度已用完", "Kiro 未傳回用量資料，請稍後重試"},
+		{"zh-CN", "已用", "上限", "月度", "免费试用", "赠送（Welcome） · 10 / 10；额度已用完", "Kiro 未返回用量数据，请稍后重试"},
+	} {
+		t.Run(tc.language, func(t *testing.T) {
+			if err := config.UpdateFromYAML([]byte("quota_language: " + tc.language)); err != nil {
+				t.Fatal(err)
+			}
+			resp := callHandler[pluginapi.QuotaFetchResponse](t, pluginabi.MethodQuotaFetch, quotaRequest())
+			if resp.Summary[0].Label != tc.used || resp.Summary[1].Label != tc.limit || resp.Summary[0].Key != "credit_used" || resp.Summary[1].Value != 100 {
+				t.Fatalf("unexpected summary: %+v", resp.Summary)
+			}
+			buckets := resp.Groups[0].Buckets
+			for i, want := range []string{tc.monthly + " · 2.79 / 50", tc.trial + " · 10 / 40", tc.bonus} {
+				if buckets[i].Description != want {
+					t.Errorf("bucket %d: %q, want %q", i, buckets[i].Description, want)
+				}
+			}
+			stubHTTP(t, func(hostapi.HTTPRequest) (*hostapi.HTTPResponse, error) { return ok("{}") })
+			raw, _ := json.Marshal(quotaRequest())
+			out, _ := handleQuotaFetch(raw)
+			if env := decodeEnvelope(t, out); env.OK || env.Error.Code != "quota_unavailable" || env.Error.Message != tc.unavailable {
+				t.Fatalf("unexpected error: %s", out)
+			}
+		})
 	}
 }

@@ -93,3 +93,23 @@ func TestUpdateFromYAMLRejectsInvalidPacing(t *testing.T) {
 		t.Fatalf("rejected config changed state: %+v", got)
 	}
 }
+
+func TestQuotaLanguageDefaultsAndRollback(t *testing.T) {
+	t.Cleanup(func() { _ = UpdateFromYAML([]byte("{}")) })
+	for _, value := range []string{"en", "zh-TW", "zh-CN", ""} {
+		if err := UpdateFromYAML([]byte("quota_language: \"" + value + "\"")); err != nil {
+			t.Fatal(err)
+		}
+		want := value
+		if want == "" {
+			want = "zh-CN"
+		}
+		if Get().QuotaLanguage != want {
+			t.Errorf("quota_language=%q, want %q", Get().QuotaLanguage, want)
+		}
+	}
+	before := Get()
+	if err := UpdateFromYAML([]byte("quota_language: unknown")); err == nil || Get() != before {
+		t.Fatal("invalid language changed active configuration")
+	}
+}
