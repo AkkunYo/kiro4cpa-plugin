@@ -82,6 +82,9 @@ func handleQuotaFetch(request []byte) ([]byte, error) {
 		return fetchUsageLimits(c, cfg, req.HostCallbackID)
 	})
 	if err != nil {
+		if errors.Is(err, errProfileRejected) {
+			return wire.ErrorStatus("invalid_profile", errProfileRejected.Error(), http.StatusBadRequest, false), nil
+		}
 		var up *UpstreamError
 		if errors.As(err, &up) && up.Kind == ErrTokenInvalid {
 			return wire.ErrorStatus("quota_auth_failed", labels.authFailed, http.StatusUnauthorized, false), nil
@@ -98,22 +101,12 @@ func handleQuotaFetch(request []byte) ([]byte, error) {
 	return wire.OK(quotaResponse(limits, labels)), nil
 }
 
-// fetchUsageLimits tries each region, with and without the profile ARN, and
-// returns the first successful getUsageLimits body.
+// fetchUsageLimits follows the same profile and region policy as model discovery.
 func fetchUsageLimits(cred Credential, cfg config.PluginConfig, callbackID string) ([]byte, error) {
 	version := usageAPIClientVersion
-	regions := restRegionCandidates(cred)
-
-	type attempt struct {
-		region     string
-		profileArn string
-	}
-	var attempts []attempt
-	for _, reg := range regions {
-		if arn := effectiveProfileARN(cred); arn != "" {
-			attempts = append(attempts, attempt{region: reg, profileArn: arn})
-		}
-		attempts = append(attempts, attempt{region: reg, profileArn: ""})
+	attempts, err := managementTargets(cred)
+	if err != nil {
+		return nil, err
 	}
 
 	var lastResp *hostapi.HTTPResponse
@@ -138,8 +131,12 @@ func fetchUsageLimits(cred Credential, cfg config.PluginConfig, callbackID strin
 		lastResp = resp
 		// Authentication is independent of region/profile fallback. Preserve it
 		// so withRefresh can renew the token before trying other endpoints.
-		if up := classifyUpstream(resp.StatusCode, resp.Body); up.Kind == ErrTokenInvalid {
+		up := classifyUpstream(resp.StatusCode, resp.Body)
+		if up.Kind == ErrTokenInvalid {
 			return nil, up
+		}
+		if profileRejected(cred, up) {
+			return nil, errProfileRejected
 		}
 		bodyStr := string(resp.Body)
 		shouldRetry := resp.StatusCode == http.StatusForbidden ||

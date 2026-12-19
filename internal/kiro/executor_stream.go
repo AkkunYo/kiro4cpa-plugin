@@ -7,6 +7,7 @@ import (
 
 	"github.com/AkkunYo/kiro4cpa-plugin/internal/config"
 	"github.com/AkkunYo/kiro4cpa-plugin/internal/wire"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
 // handleExecuteStream opens the upstream stream synchronously, so an HTTP error
@@ -110,7 +111,7 @@ func pumpStream(upstream, streamID string, conv convertedRequest) {
 			if len(events) == 0 {
 				continue
 			}
-			if !emit(streamID, append(pending, events...)) {
+			if !emit(streamID, append(pending, events...), nil) {
 				finish("")
 				return
 			}
@@ -133,14 +134,20 @@ func pumpStream(upstream, streamID string, conv convertedRequest) {
 		finish(sse.streamErr.Error())
 		return
 	}
-	emit(streamID, append(pending, events...))
+	emit(streamID, append(pending, events...), sse.measurements())
 	finish("")
 }
 
 // emit reports false once CPA stops accepting chunks (the client went away).
-func emit(streamID string, events []sseEvent) bool {
-	for _, c := range sseChunks(events) {
-		if err := hostStreamEmit(streamID, c); err != nil {
+func emit(streamID string, events []sseEvent, final []pluginapi.UsageMeasurement) bool {
+	chunks := sseChunks(events)
+	for i, c := range chunks {
+		// Piggyback on the final data line so old hosts see identical SSE.
+		var measurements []pluginapi.UsageMeasurement
+		if i == len(chunks)-1 {
+			measurements = final
+		}
+		if err := hostStreamEmit(streamID, c, measurements); err != nil {
 			return false
 		}
 	}

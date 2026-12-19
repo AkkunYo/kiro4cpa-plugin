@@ -37,6 +37,9 @@ func handleModelForAuth(request []byte) ([]byte, error) {
 	if fields, err := decodeFields(req.StorageJSON); err == nil {
 		if catalog, ok := catalogFrom(fields); ok {
 			infos = models.ToModelInfos(catalog)
+		} else if catalogProfile(fields) != "" {
+			// The generic free-tier list is not an enterprise entitlement.
+			infos = nil
 		}
 	}
 	infos = withoutModelExclusions(infos, req.AuthModelRequest)
@@ -45,18 +48,9 @@ func handleModelForAuth(request []byte) ([]byte, error) {
 
 func fetchModelCatalog(c Credential, cfg config.PluginConfig, callbackID string) ([]models.UpstreamModel, error) {
 	headers := managementHeaders(c, cfg, cfg.ClientVersion)
-	regions := restRegionCandidates(c)
-
-	type attempt struct {
-		region     string
-		profileArn string
-	}
-	var attempts []attempt
-	for _, reg := range regions {
-		if arn := effectiveProfileARN(c); arn != "" {
-			attempts = append(attempts, attempt{region: reg, profileArn: arn})
-		}
-		attempts = append(attempts, attempt{region: reg, profileArn: ""})
+	attempts, err := managementTargets(c)
+	if err != nil {
+		return nil, err
 	}
 
 	var lastErr error
@@ -71,6 +65,9 @@ func fetchModelCatalog(c Credential, cfg config.PluginConfig, callbackID string)
 		if errors.As(err, &up) {
 			if up.Kind == ErrTokenInvalid || unsupportedManagementVersion(up.Status, []byte(up.Body)) {
 				return nil, err
+			}
+			if profileRejected(c, up) {
+				return nil, errProfileRejected
 			}
 			shouldRetry := up.Status == http.StatusForbidden ||
 				(up.Status == http.StatusBadRequest &&
@@ -107,6 +104,9 @@ func fetchModelCatalogPages(c Credential, cfg config.PluginConfig, region, profi
 			Models []struct {
 				models.UpstreamModel
 				Schema any `json:"additionalModelRequestFieldsSchema"`
+				// Ignore malformed optional rates without losing a model page.
+				Multiplier any `json:"rateMultiplier"`
+				Unit       any `json:"rateUnit"`
 			} `json:"models"`
 			NextToken string `json:"nextToken"`
 		}
@@ -114,6 +114,12 @@ func fetchModelCatalogPages(c Credential, cfg config.PluginConfig, region, profi
 			return nil, fmt.Errorf("decode kiro models: %w", err)
 		}
 		for _, entry := range body.Models {
+			if multiplier, ok := entry.Multiplier.(float64); ok && multiplier >= 0 {
+				entry.RateMultiplier = &multiplier
+			}
+			if unit, ok := entry.Unit.(string); ok {
+				entry.RateUnit = models.RateUnit(unit)
+			}
 			// Store only the enum, not the full schema in every credential.
 			entry.SupportedEfforts = schemaEfforts(entry.Schema)
 			all = append(all, entry.UpstreamModel)
@@ -143,16 +149,40 @@ func catalogEfforts(fields map[string]any, modelID string) []string {
 }
 
 type storedCatalog struct {
-	APIDomain string                 `json:"apiDomain"`
-	FetchedAt string                 `json:"fetchedAt"`
-	Models    []models.UpstreamModel `json:"models"`
+	APIDomain  string                 `json:"apiDomain"`
+	ProfileArn string                 `json:"profileArn,omitempty"`
+	Rejected   bool                   `json:"rejected,omitempty"`
+	FetchedAt  string                 `json:"fetchedAt"`
+	Models     []models.UpstreamModel `json:"models"`
+}
+
+// Model registration also accepts partial host records. Inspect only the
+// routing fields; do not require a usable access token to read the cache.
+func catalogProfile(fields map[string]any) string {
+	arn, _ := fields["profileArn"].(string)
+	if arn == "" {
+		return ""
+	}
+	var c Credential
+	c.AuthMethod, _ = fields["authMethod"].(string)
+	c.Provider, _ = fields["kiroProvider"].(string)
+	c.LegacyProvider, _ = fields["provider"].(string)
+	c.StartURL, _ = fields["startUrl"].(string)
+	if enterpriseAccount(c.normalized()) {
+		return arn
+	}
+	return ""
 }
 
 func withCatalog(fields map[string]any, catalog []models.UpstreamModel, now time.Time, cfg config.PluginConfig) map[string]any {
 	out := cloneMap(fields)
 	// Use the request's config snapshot, not the current domain: a refresh may
 	// finish after a domain switch. Readers ignore catalogues from another domain.
-	out[catalogKey] = storedCatalog{APIDomain: cfg.EffectiveAPIDomain(), FetchedAt: now.UTC().Format(time.RFC3339), Models: catalog}
+	profile := catalogProfile(fields)
+	out[catalogKey] = storedCatalog{
+		APIDomain: cfg.EffectiveAPIDomain(), FetchedAt: now.UTC().Format(time.RFC3339),
+		ProfileArn: profile, Rejected: profile != "" && catalog == nil, Models: catalog,
+	}
 	return out
 }
 
@@ -166,12 +196,17 @@ func catalogFrom(fields map[string]any) ([]models.UpstreamModel, bool) {
 		return nil, false
 	}
 	var stored storedCatalog
-	if json.Unmarshal(b, &stored) != nil || len(stored.Models) == 0 {
+	if json.Unmarshal(b, &stored) != nil || stored.ProfileArn != catalogProfile(fields) {
 		return nil, false
 	}
 	// Catalogues written before domain support came from the AWS endpoint.
 	if firstNonEmpty(stored.APIDomain, "amazonaws") != config.Get().EffectiveAPIDomain() {
 		return nil, false
 	}
-	return stored.Models, true
+	if stored.Rejected && stored.ProfileArn != "" {
+		// Wait for the next scheduled refresh. Treating this as a missing
+		// catalogue would immediately refresh the same rejected profile again.
+		return nil, true
+	}
+	return stored.Models, len(stored.Models) > 0
 }

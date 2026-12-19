@@ -2,12 +2,16 @@ package kiro
 
 import (
 	"cmp"
+	"math"
 	"strings"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
 // responseState keeps completion and usage semantics identical for both paths.
 type responseState struct {
 	usage       TokenUsage
+	credits     *float64
 	stopReason  string
 	nativeStop  string
 	contextFull bool
@@ -30,6 +34,16 @@ func (s *responseState) observe(ev Event) {
 				s.stopReason = "refusal"
 			}
 		}
+	case ev.Metering != nil:
+		// Kiro reports additive charges, unlike the token snapshots above.
+		m := ev.Metering
+		unit := firstNonEmpty(m.Unit, m.UnitPlural)
+		if m.Usage != nil && *m.Usage >= 0 && (strings.EqualFold(unit, "credit") || strings.EqualFold(unit, "credits")) {
+			if s.credits == nil {
+				s.credits = new(float64)
+			}
+			*s.credits += *m.Usage
+		}
 	case ev.ContextUsage != nil:
 		s.contextFull = s.contextFull || ev.ContextUsage.ContextUsagePercentage >= 100
 	case ev.Err != nil:
@@ -41,6 +55,15 @@ func (s *responseState) observe(ev Event) {
 			s.streamErr = ev.Err
 		}
 	}
+}
+
+// Attach the total only once, after validating the complete response. CPA
+// namespaces the measurement with the plugin ID and accounts for tokens separately.
+func (s *responseState) measurements() []pluginapi.UsageMeasurement {
+	if s.credits == nil || math.IsInf(*s.credits, 0) {
+		return nil
+	}
+	return []pluginapi.UsageMeasurement{{Name: "credits", Unit: "credits", Value: s.credits}}
 }
 
 func (s *responseState) completionReason(hasTools bool) string {

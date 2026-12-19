@@ -259,6 +259,10 @@ func handleAuthRefresh(request []byte) ([]byte, error) {
 	}
 
 	catalog, errList := fetchModelCatalog(refreshed, cfg, req.HostCallbackID)
+	if enterpriseAccount(refreshed) && refreshed.ProfileArn != "" {
+		// Discovery can have selected a profile during this refresh.
+		fields["profileArn"] = refreshed.ProfileArn
+	}
 	switch {
 	case errList == nil:
 		fields = withCatalog(fields, catalog, now, cfg)
@@ -271,6 +275,8 @@ func handleAuthRefresh(request []byte) ([]byte, error) {
 				metadata["note"] = ""
 			}
 		}
+	case errors.Is(errList, errProfileRejected):
+		fields = withCatalog(fields, nil, now, cfg)
 	case isAccountBlocked(errList) && cfg.EffectiveAPIDomain() == config.Get().EffectiveAPIDomain():
 		log.Printf("kiro4cpa: Kiro rejected account %s, disabling it: %v", req.AuthID, errList)
 		fields, metadata = markAccountBlocked(fields, metadata, now)

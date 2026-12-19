@@ -78,7 +78,9 @@ func handleExecute(request []byte) ([]byte, error) {
 	if validationErr := collector.validate(); validationErr != nil {
 		return wire.ErrorStatus("upstream_stream_error", validationErr.Error(), http.StatusBadGateway, validationErr.Code != "ContentFiltered"), nil
 	}
-	return wire.OK(pluginapi.ExecutorResponse{Payload: collector.message(conv)}), nil
+	return wire.OK(pluginapi.ExecutorResponse{
+		Payload: collector.message(conv), UsageMeasurements: collector.measurements(),
+	}), nil
 }
 
 func handleCountTokens(request []byte) ([]byte, error) {

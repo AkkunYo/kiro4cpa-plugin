@@ -1,7 +1,9 @@
 package models
 
 import (
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
@@ -21,6 +23,8 @@ type UpstreamModel struct {
 	ModelID             string       `json:"modelId"`
 	ModelName           string       `json:"modelName,omitempty"`
 	Description         string       `json:"description,omitempty"`
+	RateMultiplier      *float64     `json:"rateMultiplier,omitempty"`
+	RateUnit            string       `json:"rateUnit,omitempty"`
 	TokenLimits         *TokenLimits `json:"tokenLimits,omitempty"`
 	SupportedInputTypes []string     `json:"supportedInputTypes,omitempty"`
 	SupportedEfforts    []string     `json:"supportedEfforts,omitempty"`
@@ -86,7 +90,7 @@ func modelInfo(id string, m UpstreamModel) pluginapi.ModelInfo {
 		Type:                       modelType,
 		Name:                       id,
 		DisplayName:                display,
-		Description:                m.Description,
+		Description:                m.descriptionWithRate(),
 		InputTokenLimit:            in,
 		OutputTokenLimit:           outLimit,
 		ContextLength:              in,
@@ -97,6 +101,30 @@ func modelInfo(id string, m UpstreamModel) pluginapi.ModelInfo {
 		Thinking:                   thinkingSupport(isClaude, m.SupportedEfforts),
 		UserDefined:                true,
 	}
+}
+
+// CPA ModelInfo has no dedicated pricing fields. Keep the upstream name and
+// routing ID stable, and expose the advertised rate separately from usage.
+func (m UpstreamModel) descriptionWithRate() string {
+	if m.RateMultiplier == nil || *m.RateMultiplier < 0 {
+		return m.Description
+	}
+	rate := strconv.FormatFloat(*m.RateMultiplier, 'g', -1, 64) + "×"
+	if unit := RateUnit(m.RateUnit); unit != "" {
+		rate += " " + unit
+	}
+	if m.Description == "" {
+		return rate
+	}
+	return m.Description + " · " + rate
+}
+
+func RateUnit(unit string) string {
+	unit = strings.TrimSpace(unit)
+	if len(unit) > 64 || strings.IndexFunc(unit, unicode.IsControl) >= 0 {
+		return ""
+	}
+	return unit
 }
 
 func inputModalities(types []string) []string {

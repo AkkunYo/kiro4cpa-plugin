@@ -29,9 +29,9 @@ type ContextUsageEvent struct {
 }
 
 type MeteringEvent struct {
-	Unit       string  `json:"unit"`
-	UnitPlural string  `json:"unitPlural"`
-	Usage      float64 `json:"usage"`
+	Unit       string   `json:"unit"`
+	UnitPlural string   `json:"unitPlural"`
+	Usage      *float64 `json:"usage"`
 }
 
 // Each count is a snapshot. Missing and null fields carry no update,

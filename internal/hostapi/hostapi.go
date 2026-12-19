@@ -6,6 +6,7 @@ import (
 
 	"github.com/AkkunYo/kiro4cpa-plugin/internal/wire"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
 // HostCall is the plugin->host bridge injected at init time.
@@ -114,14 +115,17 @@ func AuthSave(name string, raw []byte) error {
 }
 
 type streamEmitRequest struct {
-	StreamID string `json:"stream_id"`
-	Payload  []byte `json:"payload,omitempty"`
-	Error    string `json:"error,omitempty"`
+	StreamID          string                       `json:"stream_id"`
+	Payload           []byte                       `json:"payload,omitempty"`
+	Error             string                       `json:"error,omitempty"`
+	UsageMeasurements []pluginapi.UsageMeasurement `json:"usage_measurements,omitempty"`
 }
 
 // StreamEmit pushes one executor output chunk to CPA.
-func StreamEmit(streamID string, payload []byte) error {
-	return callJSON(pluginabi.MethodHostStreamEmit, streamEmitRequest{StreamID: streamID, Payload: payload}, nil)
+func StreamEmit(streamID string, payload []byte, measurements []pluginapi.UsageMeasurement) error {
+	return callJSON(pluginabi.MethodHostStreamEmit, streamEmitRequest{
+		StreamID: streamID, Payload: payload, UsageMeasurements: measurements,
+	}, nil)
 }
 
 // StreamClose ends executor output; a non-empty errMsg reports a failed stream.

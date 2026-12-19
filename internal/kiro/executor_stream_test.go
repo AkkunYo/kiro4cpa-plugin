@@ -9,6 +9,7 @@ import (
 
 	"github.com/AkkunYo/kiro4cpa-plugin/internal/hostapi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
 // streamStub fakes the host stream callbacks; closed delivers the error string
@@ -40,7 +41,7 @@ func stubStream(t *testing.T, s *streamStub) *streamStub {
 		return c, nil
 	}
 	hostHTTPStreamEnd = func(id string) error { s.ended = append(s.ended, id); return nil }
-	hostStreamEmit = func(_ string, payload []byte) error {
+	hostStreamEmit = func(_ string, payload []byte, _ []pluginapi.UsageMeasurement) error {
 		if s.emitFails > 0 && len(s.emitted) >= s.emitFails {
 			return errors.New("client gone")
 		}

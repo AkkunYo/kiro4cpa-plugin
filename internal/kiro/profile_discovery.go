@@ -19,7 +19,7 @@ func validEnterpriseARN(arn string) bool {
 }
 
 func enterpriseAccount(c Credential) bool {
-	return c.AuthMethod == AuthMethodExternalIDP || (c.AuthMethod == AuthMethodIDC && providerFor(c) == ProviderEnterprise)
+	return c.AuthMethod == AuthMethodExternalIDP || (c.AuthMethod == AuthMethodIDC && strings.EqualFold(providerFor(c), ProviderEnterprise))
 }
 
 // Resolve only a unique enterprise profile across all pages in both regions.

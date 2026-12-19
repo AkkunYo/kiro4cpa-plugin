@@ -152,7 +152,7 @@ func TestDecodeEventVariants(t *testing.T) {
 	r, _ := DecodeEvent(ev("reasoningContentEvent", `{"text":"hm","signature":"sig"}`))
 	c, _ := DecodeEvent(ev("contextUsageEvent", `{"contextUsagePercentage":12.5}`))
 	m, _ := DecodeEvent(ev("meteringEvent", `{"unit":"credit","usage":0.01}`))
-	if r.Reasoning.Signature != "sig" || c.ContextUsage.ContextUsagePercentage != 12.5 || m.Metering.Usage != 0.01 {
+	if r.Reasoning.Signature != "sig" || c.ContextUsage.ContextUsagePercentage != 12.5 || m.Metering.Usage == nil || *m.Metering.Usage != 0.01 {
 		t.Fatalf("reasoning=%+v context=%+v metering=%+v", r.Reasoning, c.ContextUsage, m.Metering)
 	}
 	e, _ := DecodeEvent(Frame{Headers: map[string]any{":message-type": "error", ":error-code": "InternalError"}, Payload: []byte("boom")})

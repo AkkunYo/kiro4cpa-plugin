@@ -1,10 +1,12 @@
 module github.com/AkkunYo/kiro4cpa-plugin
 
-go 1.26.0
+go 1.26.10
 
 toolchain go1.26.12
 
 require (
-	github.com/router-for-me/CLIProxyAPI/v8 v8.0.35
+	github.com/router-for-me/CLIProxyAPI/v8 v8.1.31
 	gopkg.in/yaml.v3 v3.0.1
 )
+
+require github.com/MoeForge/moego v0.1.0-alpha.6 // indirect
