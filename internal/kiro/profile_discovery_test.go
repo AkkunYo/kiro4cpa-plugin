@@ -135,6 +135,8 @@ func TestEnterpriseImportRoute(t *testing.T) {
 		{"discovered", "", "valid", 2},
 		{"specified", arn, "valid", 0},
 		{"bad ARN", "invalid", "", 0},
+		{"builder placeholder", builderIDPlaceholderARN, "", 0},
+		{"social placeholder", socialPlaceholderARN, "", 0},
 		{"partial result", "", "unverified", 3},
 		{"ambiguous", "", "unverified", 2},
 	} {
@@ -246,5 +248,123 @@ func TestEnterpriseRefreshRecoversMissingProfile(t *testing.T) {
 				t.Fatal("incorrect profile after recovery")
 			}
 		})
+	}
+}
+
+func TestEnterpriseImportChecksSelectedProfileBeforeReportingSuccess(t *testing.T) {
+	const arn = "arn:aws:codewhisperer:eu-central-1:123456789012:profile/SELECTED"
+	for _, tc := range []struct {
+		name             string
+		status           int
+		body, validation string
+	}{
+		{"rejected", 400, `{"message":"Invalid profileArn.","detail":"private"}`, "invalid"},
+		{"forbidden", 403, `{"message":"private"}`, "unverified"},
+		{"rate limited", 429, `{"message":"private"}`, "unverified"},
+		{"outage", 503, `{"message":"private"}`, "unverified"},
+		{"malformed", 200, `{`, "unverified"},
+		{"no data", 200, `{}`, "unverified"},
+		{"identity", 200, `{"userInfo":{"email":"user@example.com","userId":"test"}}`, "valid"},
+		{"no email", 200, `{"usageBreakdownList":[{"resourceType":"CREDIT","usageLimitWithPrecision":50}]}`, "valid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := newSession(t)
+			grants, checks := 0, 0
+			stubHTTP(t, func(r hostapi.HTTPRequest) (*hostapi.HTTPResponse, error) {
+				if strings.HasSuffix(r.URL, "/token") {
+					grants++
+					return ok(`{"accessToken":"test-access","refreshToken":"rotated"}`)
+				}
+				u, err := url.Parse(r.URL)
+				if err != nil || r.Method != http.MethodGet || u.Host != "management.eu-central-1.kiro.dev" || u.Path != "/getUsageLimits" || u.Query().Get("profileArn") != arn || u.Query().Get("isEmailRequired") != "true" {
+					t.Fatal("validation must use the selected profile and its own region")
+				}
+				checks++
+				return &hostapi.HTTPResponse{StatusCode: tc.status, Body: []byte(tc.body)}, nil
+			})
+			status, body := callRoute(t, http.MethodPost, routeImport, map[string]string{
+				"state": state, "method": "enterprise", "region": "us-east-1", "profileArn": arn, "clientId": "id", "clientSecret": "secret", "refreshToken": "rt",
+			}, nil)
+			if status != http.StatusOK || body["validation"] != tc.validation || checks != 1 {
+				t.Fatalf("before poll: HTTP %d, validation=%v, checks=%d, want %s and one check", status, body["validation"], checks, tc.validation)
+			}
+			warning, _ := body["warning"].(string)
+			if (warning != "") != (tc.validation != "valid") || strings.Contains(warning, "private") || strings.Contains(warning, arn) {
+				t.Fatal("incorrect or unsafe profile warning")
+			}
+			for i := 0; i < 2; i++ {
+				result := callHandler[pluginapi.AuthLoginPollResponse](t, pluginabi.MethodAuthLoginPoll, pluginapi.AuthLoginPollRequest{State: state})
+				var stored Credential
+				if result.Status != pluginapi.AuthLoginStatusSuccess || json.Unmarshal(result.Auth.StorageJSON, &stored) != nil || stored.RefreshToken != "rotated" || stored.ProfileArn != arn || stored.AuthRegion != "us-east-1" {
+					t.Fatal("lost rotated token or changed profile or sign-in region")
+				}
+				if tc.name == "identity" && (stored.UserID != "test" || stored.Email != "user@example.com") {
+					t.Fatal("did not reuse identity from profile check")
+				}
+			}
+			if grants != 1 || checks != 1 {
+				t.Fatalf("grants=%d checks=%d", grants, checks)
+			}
+		})
+	}
+}
+
+func TestProfileDiscoverySupportsAWSJSONWhenRESTIsUnavailable(t *testing.T) {
+	const arn = "arn:aws:codewhisperer:us-east-1:123456789012:profile/A"
+	c := idcLogin
+	c.Provider = ProviderEnterprise
+	cfg := config.Get()
+	cfg.APIDomain = "amazonaws"
+	rest, pages := 0, 0
+	stubHTTP(t, func(r hostapi.HTTPRequest) (*hostapi.HTTPResponse, error) {
+		if r.HostCallbackID != "cb" || r.Method != http.MethodPost || r.Headers["Authorization"][0] != "Bearer at" {
+			t.Fatal("lost callback or authorization")
+		}
+		switch r.URL {
+		case "https://q.us-east-1.amazonaws.com/listAvailableProfiles":
+			rest++
+			return &hostapi.HTTPResponse{StatusCode: 404}, nil
+		case "https://q.us-east-1.amazonaws.com/":
+			pages++
+			if r.Headers["Content-Type"][0] != "application/x-amz-json-1.0" || r.Headers["x-amz-target"][0] != "AmazonCodeWhispererService.ListAvailableProfiles" {
+				t.Fatal("wrong AWS JSON headers")
+			}
+			var page struct {
+				MaxResults int
+				NextToken  string
+			}
+			if json.Unmarshal(r.Body, &page) != nil || page.MaxResults != 10 {
+				t.Fatal("invalid AWS JSON body")
+			}
+			if pages == 1 && page.NextToken == "" {
+				return ok(`{"profiles":[],"nextToken":"next"}`)
+			}
+			if pages != 2 || page.NextToken != "next" {
+				t.Fatal("missing page token")
+			}
+			return ok(`{"profiles":[{"arn":"` + arn + `"}]}`)
+		case "https://q.eu-central-1.amazonaws.com/listAvailableProfiles":
+			return ok(`{"profiles":[]}`)
+		default:
+			t.Fatal("unexpected endpoint or domain change")
+			return nil, nil
+		}
+	})
+	got, err := resolveEnterpriseProfile(c, cfg, "cb")
+	if err != nil || got.ProfileArn != arn || rest != 1 || pages != 2 {
+		t.Fatalf("REST=%d JSON=%d err=%v", rest, pages, err)
+	}
+}
+
+func TestProfileDiscoveryDoesNotRetryAuthorizationOrRateLimit(t *testing.T) {
+	for _, status := range []int{401, 403, 429} {
+		c := idcLogin
+		c.Provider = ProviderEnterprise
+		seen := stubHTTP(t, func(hostapi.HTTPRequest) (*hostapi.HTTPResponse, error) {
+			return &hostapi.HTTPResponse{StatusCode: status}, nil
+		})
+		if _, err := resolveEnterpriseProfile(c, config.Get(), ""); err == nil || len(*seen) != 1 {
+			t.Fatalf("HTTP %d: %d attempts err=%v", status, len(*seen), err)
+		}
 	}
 }

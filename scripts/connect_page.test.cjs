@@ -278,3 +278,18 @@ test('enterprise warnings are localized without losing the affected region', asy
     assert.equal(p.get('msg').className, 'msg warn');
   }
 });
+
+test('a rejected enterprise profile never displays as verified after CPA saves', async () => {
+  const warning = 'Kiro rejected the profile ARN. Check the ARN and the account assignment';
+  for (const [language, expected] of [
+    ['zh-CN', 'Kiro 拒绝了该配置 ARN'],
+    ['zh-TW', 'Kiro 拒絕了此設定檔 ARN'],
+    ['en', 'Kiro rejected the profile ARN']
+  ]) {
+    const p = page(() => response({status: 'success', validation: 'invalid', warning}), true, {language});
+    await settle();
+    assert.equal(p.get('msg').className, 'msg warn');
+    assert.ok(p.get('msg').textContent.startsWith(expected));
+    assert.doesNotMatch(p.get('msg').textContent, /Credentials verified|凭据验证成功|憑證驗證成功/);
+  }
+});
