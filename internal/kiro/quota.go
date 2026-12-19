@@ -83,7 +83,7 @@ func handleQuotaFetch(request []byte) ([]byte, error) {
 	})
 	if err != nil {
 		if errors.Is(err, errProfileRejected) {
-			return wire.ErrorStatus("invalid_profile", errProfileRejected.Error(), http.StatusBadRequest, false), nil
+			return wire.ErrorStatus("invalid_profile", labels.invalidProfile, http.StatusBadRequest, false), nil
 		}
 		var up *UpstreamError
 		if errors.As(err, &up) && up.Kind == ErrTokenInvalid {
@@ -190,7 +190,7 @@ func usageLimitsURLWith(c Credential, cfg config.PluginConfig, region, profileAr
 // one response, even if the plugin configuration changes during the fetch.
 type quotaLabels struct {
 	monthly, trial, bonus, namedBonus, used, limit, exhausted string
-	authFailed, unavailable                                   string
+	authFailed, unavailable, invalidProfile                   string
 }
 
 func quotaLabelsFor(language string) quotaLabels {
@@ -199,22 +199,25 @@ func quotaLabelsFor(language string) quotaLabels {
 		return quotaLabels{
 			monthly: "Monthly", trial: "Free trial", bonus: "Bonus", namedBonus: "Bonus (%s)",
 			used: "Used", limit: "Limit", exhausted: " · Quota exhausted",
-			authFailed:  "Quota authentication failed. Authorize the Kiro account again",
-			unavailable: "Kiro returned no usage data. Try again later",
+			authFailed:     "Quota authentication failed. Authorize the Kiro account again",
+			unavailable:    "Kiro returned no usage data. Try again later",
+			invalidProfile: "Please check the Kiro profile ARN and the account assignment",
 		}
 	case "zh-TW":
 		return quotaLabels{
 			monthly: "月度", trial: "免費試用", bonus: "贈送", namedBonus: "贈送（%s）",
 			used: "已用", limit: "上限", exhausted: " · 額度已用完",
-			authFailed:  "額度查詢驗證失敗，請重新授權 Kiro 帳號",
-			unavailable: "Kiro 未傳回用量資料，請稍後重試",
+			authFailed:     "額度查詢驗證失敗，請重新授權 Kiro 帳號",
+			unavailable:    "Kiro 未傳回用量資料，請稍後重試",
+			invalidProfile: "請檢查 Kiro Profile ARN 和帳號的指派權限",
 		}
 	default:
 		return quotaLabels{
 			monthly: "月度", trial: "免费试用", bonus: "赠送", namedBonus: "赠送（%s）",
 			used: "已用", limit: "上限", exhausted: "；额度已用完",
-			authFailed:  "额度查询认证失败，请重新授权 Kiro 账号",
-			unavailable: "Kiro 未返回用量数据，请稍后重试",
+			authFailed:     "额度查询认证失败，请重新授权 Kiro 账号",
+			unavailable:    "Kiro 未返回用量数据，请稍后重试",
+			invalidProfile: "请检查 Kiro Profile ARN 和账号的分配权限",
 		}
 	}
 }
