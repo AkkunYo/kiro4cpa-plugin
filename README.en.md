@@ -18,6 +18,7 @@ Upgrades default to the `kiro.dev` runtime and management endpoints. Set `api_do
 - Refreshes the access token automatically; on an auth failure a request forces one refresh and retries, and the result is written back to the credential file
 - Pulls the account's available model list from Kiro on refresh and caches it; falls back to the built-in list when the pull fails
 - Streaming / non-streaming, extended thinking, tool use, image input (jpeg / png / gif / webp)
+- Streaming and buffered responses preserve upstream cache reads and writes. Each reported counter updates independently. Missing or null values keep the previous count, and an explicit zero resets it.
 - Reports Kiro usage through CPA's QuotaProvider; free-trial and bonus credit count only while active
 - The global `oauth-excluded-models` list applies to every account; an account's own list adds to it
 - An account Kiro rejects with 403 `User is not authorized to make this call` is disabled automatically, with the reason in its note
@@ -188,6 +189,8 @@ Choose one of four credential types when importing.
 | Kiro API Key | API Key | An API key generated in the Kiro console |
 
 Enterprise sign-in and import look up a missing `profileArn` in both US East and Frankfurt. Only a unique profile is selected automatically. For multiple profiles or lookup failures, specify a Profile ARN during import. Keep Region set to the sign-in region. Existing enterprise credentials retry discovery at the next token refresh. Reimport enterprise accounts previously identified as Builder ID under IAM Identity Center.
+
+During enterprise import, the plugin checks the selected Profile ARN against the usage endpoint in its region. If Kiro rejects the ARN, check the ARN and the account assignment. If verification is temporarily unavailable, check quota in the panel later. CPA can still save the credential to preserve a rotated token. Check both the verification result and the save status.
 
 Region defaults to `us-east-1`. Import validates required fields, then tries OAuth token refresh or an API Key quota lookup. The page distinguishes valid, invalid and temporarily unverified credentials. Failed validation still allows CPA to receive the credential; confirm the final save and account state in the management panel. An unavailable account email does not prevent import.
 

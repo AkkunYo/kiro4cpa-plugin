@@ -18,6 +18,7 @@ v1.0.11 的协议参考版本为 [kiro.rs v0.9.11](https://github.com/ZyphrZero/
 - 自动刷新 access token；请求遇到 token 失效时强制刷新一次并重试，刷新结果写回凭据文件
 - 刷新时从 Kiro 拉取账号可用的模型列表并缓存；拉取失败时使用内置列表
 - 流式 / 非流式、extended thinking、tool use、图片输入（jpeg / png / gif / webp）
+- 流式和非流式响应均保留上游报告的缓存读写量。同一请求的多次用量报告按字段更新，缺失或为空的字段保留原值，明确报告的零会生效
 - 通过 CPA QuotaProvider 查询 Kiro 用量额度；免费试用和赠送额度只统计生效中的部分
 - 全局 `oauth-excluded-models` 对每个账号都生效，账号自己的禁用列表在此基础上追加
 - Kiro 以 403 `User is not authorized to make this call` 拒绝账号时，自动禁用该账号并写入备注
@@ -192,6 +193,8 @@ Google / GitHub 的完整回调地址必须提交到 **Kiro 登录页**。当前
 | Kiro API Key | API Key | Kiro 后台生成的 API Key |
 
 企业 SSO 登录和导入会在美东和法兰克福两区查找缺失的 `profileArn`，仅在结果唯一时自动选用。若存在多个配置或查询失败，可在导入时指定 Profile ARN。Region 仍填写登录区域。已识别为企业账号的旧凭据会在下次令牌刷新时重试查找。旧版导入时被识别为 Builder ID 的企业账号需按 IAM Identity Center 重新导入。
+
+导入企业凭据时，插件会在所选 Profile ARN 对应的区域查询用量来验证配置。若 Kiro 拒绝该 ARN，请核对 ARN 和企业账号的分配权限。若提示暂时无法验证，请稍后在管理面板检查额度。为了保留已轮换的令牌，CPA 仍可保存凭据。请分别确认页面上的验证结果和保存状态。
 
 Region 默认 `us-east-1`。导入时会校验必填字段，并尝试刷新 OAuth Token 或查询 API Key 的额度。页面分别提示验证成功、凭据失效或暂时无法验证；验证失败仍可将凭据交给 CPA，最终保存结果以管理面板为准。读取账号邮箱失败不阻止导入。
 
