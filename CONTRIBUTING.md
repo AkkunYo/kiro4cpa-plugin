@@ -49,6 +49,37 @@ gosec ./internal/...
 Both must report no issues. If a finding is intended, annotate it with
 `// #nosec <rule>` and a comment saying why.
 
+## External pull requests
+
+Maintainers review each external PR separately before merging. Include the
+related issue, reproduction steps, expected behavior, compatibility risks and
+test results. Use synthetic data and identify any untested cases.
+
+1. Review the complete diff against current `main` before running contributed
+   code. Check dependencies, workflows, permissions, credential handling and
+   any unrelated changes. Test in isolation without secrets or live accounts.
+2. Reproduce the problem and verify the fix, including failure paths and
+   regressions. Run the [testing checks](#testing) and require passing Linux,
+   macOS and Windows CI for the proposed integration. Missing evidence,
+   conflicts or unresolved concerns block approval and merge.
+3. If the patch conflicts with `main` or needs any correction, leave it
+   unmerged. For a confirmed issue, start from a clean checkout of `main`
+   and implement the fix independently. Credit the report and verify the
+   new implementation. Do not cherry-pick the patch or repair it inside
+   a merge commit.
+4. Record approval in a GitHub review for the exact head commit that passed.
+   Recheck the PR head and base before merging. If either changed, repeat
+   review and verification. Merge only the approved head, using
+   `--match-head-commit` with GitHub CLI. Keep auto-merge disabled.
+
+## Issue resolution
+
+Once a fix is verified on `main`, promptly close the related issue as
+completed and add `fixed`. Assign the milestone for the first published
+release containing the fix. Keep unconfirmed reports open for investigation.
+Use the appropriate close reason for duplicates or declined requests and
+reserve `fixed` for verified fixes.
+
 ## Commits
 
 Use Conventional Commits: `feat:`, `fix:`, `docs:`, `ci:`, `chore:`. The body
