@@ -79,7 +79,7 @@ func (c *responseCollector) message(conv convertedRequest) []byte {
 	}
 	out, _ := json.Marshal(map[string]any{
 		"id": "msg_" + strings.ReplaceAll(newUUID(), "-", ""), "type": "message", "role": "assistant",
-		"model": conv.ModelID, "content": content, "stop_reason": stop, "stop_sequence": nil,
+		"model": conv.responseModel(), "content": content, "stop_reason": stop, "stop_sequence": nil,
 		"usage": usageFields(c.usage, conv.InputTokens, output.tokens()),
 	})
 	return out

@@ -41,7 +41,7 @@ func newSSEStream(conv convertedRequest) *sseStream {
 func (s *sseStream) start() []sseEvent {
 	return []sseEvent{{"message_start", map[string]any{"type": "message_start", "message": map[string]any{
 		"id": "msg_" + strings.ReplaceAll(newUUID(), "-", ""), "type": "message", "role": "assistant",
-		"content": []any{}, "model": s.conv.ModelID, "stop_reason": nil, "stop_sequence": nil,
+		"content": []any{}, "model": s.conv.responseModel(), "stop_reason": nil, "stop_sequence": nil,
 		"usage": map[string]int{"input_tokens": s.conv.InputTokens, "output_tokens": 1},
 	}}}}
 }

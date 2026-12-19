@@ -5,13 +5,13 @@ import (
 	"strings"
 )
 
-// CPA translates requests to Claude before invoking the executor. Preserve the
-// original OpenAI client's output policy independently of upstream prompting.
-func (c *convertedRequest) applyClientReasoning(req executorRPC) {
-	if req.SourceFormat != "openai" && req.SourceFormat != "openai-response" {
-		return
-	}
+// CPA may rewrite the model before invoking the executor. Read the original
+// client name and output preferences together, keeping the routed ID intact.
+func (c *convertedRequest) applyClientPreferences(req executorRPC) {
+	requested, _ := req.Metadata["requested_model"].(string)
+	c.ResponseModel = strings.TrimSpace(requested)
 	var client struct {
+		Model           string `json:"model"`
 		ReasoningEffort string `json:"reasoning_effort"`
 		Reasoning       struct {
 			Effort string `json:"effort"`
@@ -22,6 +22,12 @@ func (c *convertedRequest) applyClientReasoning(req executorRPC) {
 	}
 	if json.Unmarshal(req.OriginalRequest, &client) != nil {
 		return // without the original request we cannot infer consent from its format
+	}
+	if model := strings.TrimSpace(client.Model); model != "" {
+		c.ResponseModel = model
+	}
+	if req.SourceFormat != "openai" && req.SourceFormat != "openai-response" {
+		return
 	}
 	effort := client.ReasoningEffort
 	if req.SourceFormat == "openai-response" {

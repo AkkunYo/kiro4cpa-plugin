@@ -15,11 +15,16 @@ var errNoMessages = errors.New("request has no user message")
 
 type convertedRequest struct {
 	Payload              kiroPayload
-	ModelID              string
+	ModelID              string // normalized upstream Kiro ID
+	ResponseModel        string // client-visible name for response.model
 	Thinking             bool
 	NativeStreamThinking bool              // OpenAI streams also expose unsolicited native reasoning.
 	ToolNames            map[string]string // shortened Kiro name -> client name
 	InputTokens          int
+}
+
+func (c convertedRequest) responseModel() string {
+	return firstNonEmpty(c.ResponseModel, c.ModelID)
 }
 
 func convertClaudeRequest(raw []byte, cred Credential, fields map[string]any) (convertedRequest, error) {
