@@ -379,8 +379,9 @@ func buildLoginSuccessResponse(cred Credential, state string) pluginapi.AuthLogi
 	now := time.Now()
 	cred = cred.normalized()
 	session, _ := getLoginSession(state)
-	// A failed import validation must not silently repeat a one-time refresh.
-	if session == nil || (session.Validation != "invalid" && session.Validation != "unverified") {
+	// Enterprise imports already checked the profile and requested the identity.
+	// Never retry a failed validation or spend a one-time grant during polling.
+	if session == nil || session.Validation == "" || (session.Validation == "valid" && !enterpriseAccount(cred)) {
 		cfg := config.Get()
 		resolved, err := resolveEnterpriseProfile(cred, cfg, "")
 		if err != nil {

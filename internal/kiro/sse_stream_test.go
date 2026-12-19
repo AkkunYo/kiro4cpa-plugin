@@ -34,7 +34,7 @@ func TestSSEThinkingTextAndTool(t *testing.T) {
 		Event{Assistant: &AssistantResponseEvent{Content: "<thinking>plan</thinking>\n\nHello"}},
 		Event{ToolUse: &ToolUseEvent{Name: "short_1", ToolUseID: "t1", Input: `{"p":`}},
 		Event{ToolUse: &ToolUseEvent{Name: "short_1", ToolUseID: "t1", Input: `"a"}`, Stop: true}},
-		Event{Metadata: &MetadataEvent{TokenUsage: &TokenUsage{UncachedInputTokens: 11, OutputTokens: 7}}},
+		Event{Metadata: &MetadataEvent{TokenUsage: &TokenUsage{UncachedInputTokens: new(int64(11)), OutputTokens: new(int64(7))}}},
 	)
 	want := "message_start content_block_start:thinking content_block_delta:thinking_delta content_block_stop " +
 		"content_block_start:text content_block_delta:text_delta content_block_stop " +

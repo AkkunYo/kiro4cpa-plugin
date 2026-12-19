@@ -422,11 +422,12 @@ func handleAPIImport(req pluginapi.ManagementRequest) ([]byte, error) {
 		return sessionError(err)
 	}
 	defer releaseSession(body.State)
+	cfg := config.Get()
 	validation, warning := "valid", ""
 	if cred.AuthMethod == AuthMethodAPIKey {
-		_, err = fetchUsageLimits(cred, config.Get(), "")
+		_, err = fetchUsageLimits(cred, cfg, "")
 	} else {
-		cred, err = refreshCredential(cred, config.Get(), "", time.Now())
+		cred, err = refreshCredential(cred, cfg, "", time.Now())
 	}
 	if err != nil {
 		validation, warning = "unverified", "Could not verify credentials. Check the account status in the management panel"
@@ -434,12 +435,16 @@ func handleAPIImport(req pluginapi.ManagementRequest) ([]byte, error) {
 		if errors.Is(err, ErrInvalidGrant) || (errors.As(err, &up) && up.Kind == ErrTokenInvalid) {
 			validation, warning = "invalid", "Invalid credentials. Authorize the account again or import valid credentials"
 		}
-	}
-	if err == nil && enterpriseAccount(cred) {
+	} else if enterpriseAccount(cred) {
 		// Keep the newly rotated token even if discovery is unavailable.
 		// The warning is visible before CPA polls and saves the credential.
-		cred, err = resolveEnterpriseProfile(cred, config.Get(), "")
-		if err != nil {
+		cred, err = resolveEnterpriseProfile(cred, cfg, "")
+		if err == nil {
+			cred, err = verifyEnterpriseImport(cred, cfg)
+		}
+		if errors.Is(err, errProfileRejected) {
+			validation, warning = "invalid", err.Error()
+		} else if err != nil {
 			validation, warning = "unverified", err.Error()
 		}
 	}
@@ -470,7 +475,7 @@ func importedCredential(body importRequest) (Credential, error) {
 		if body.Method == "enterprise" {
 			cred.Provider = ProviderEnterprise
 			cred.ProfileArn = trim(body.ProfileArn)
-			if cred.ProfileArn != "" && !enterpriseARN.MatchString(cred.ProfileArn) {
+			if cred.ProfileArn != "" && !validEnterpriseARN(cred.ProfileArn) {
 				return Credential{}, errors.New("Invalid Kiro enterprise profile ARN")
 			}
 		}

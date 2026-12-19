@@ -34,11 +34,13 @@ type MeteringEvent struct {
 	Usage      float64 `json:"usage"`
 }
 
+// Each count is a snapshot. Missing and null fields carry no update,
+// while an explicit zero replaces a previously reported count.
 type TokenUsage struct {
-	UncachedInputTokens   int64 `json:"uncachedInputTokens"`
-	OutputTokens          int64 `json:"outputTokens"`
-	CacheReadInputTokens  int64 `json:"cacheReadInputTokens"`
-	CacheWriteInputTokens int64 `json:"cacheWriteInputTokens"`
+	UncachedInputTokens   *int64 `json:"uncachedInputTokens"`
+	OutputTokens          *int64 `json:"outputTokens"`
+	CacheReadInputTokens  *int64 `json:"cacheReadInputTokens"`
+	CacheWriteInputTokens *int64 `json:"cacheWriteInputTokens"`
 }
 
 type MetadataEvent struct {

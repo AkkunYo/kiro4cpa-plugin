@@ -87,14 +87,20 @@ func (c *responseCollector) message(conv convertedRequest) []byte {
 
 // usageFields prefers Kiro's real token counts; input_tokens excludes cached
 // tokens, matching Anthropic's usage semantics.
-func usageFields(u *TokenUsage, estimatedInput, estimatedOutput int) map[string]int64 {
-	if u != nil {
-		return map[string]int64{
-			"input_tokens":                max(u.UncachedInputTokens, 0),
-			"output_tokens":               max(u.OutputTokens, 0),
-			"cache_read_input_tokens":     max(u.CacheReadInputTokens, 0),
-			"cache_creation_input_tokens": max(u.CacheWriteInputTokens, 0),
-		}
+func usageFields(u TokenUsage, estimatedInput, estimatedOutput int) map[string]int64 {
+	if u == (TokenUsage{}) {
+		return map[string]int64{"input_tokens": int64(estimatedInput), "output_tokens": int64(estimatedOutput)}
 	}
-	return map[string]int64{"input_tokens": int64(estimatedInput), "output_tokens": int64(estimatedOutput)}
+	count := func(v *int64) int64 {
+		if v == nil {
+			return 0
+		}
+		return max(*v, 0)
+	}
+	return map[string]int64{
+		"input_tokens":                count(u.UncachedInputTokens),
+		"output_tokens":               count(u.OutputTokens),
+		"cache_read_input_tokens":     count(u.CacheReadInputTokens),
+		"cache_creation_input_tokens": count(u.CacheWriteInputTokens),
+	}
 }

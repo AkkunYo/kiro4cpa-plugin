@@ -99,7 +99,10 @@ func TestDecodeEventTypes(t *testing.T) {
 		t.Fatalf("tool event %+v", tool.ToolUse)
 	}
 	meta, _ := DecodeEvent(frames[1])
-	if meta.Metadata == nil || meta.Metadata.TokenUsage.UncachedInputTokens != 12 || meta.Metadata.TokenUsage.OutputTokens != 3 {
+	if meta.Metadata == nil || meta.Metadata.TokenUsage == nil {
+		t.Fatal("missing metadata usage")
+	}
+	if u := meta.Metadata.TokenUsage; u.UncachedInputTokens == nil || *u.UncachedInputTokens != 12 || u.OutputTokens == nil || *u.OutputTokens != 3 {
 		t.Fatalf("metadata event %+v", meta.Metadata)
 	}
 	exc, _ := DecodeEvent(frames[2])

@@ -1,10 +1,13 @@
 package kiro
 
-import "strings"
+import (
+	"cmp"
+	"strings"
+)
 
 // responseState keeps completion and usage semantics identical for both paths.
 type responseState struct {
-	usage       *TokenUsage
+	usage       TokenUsage
 	stopReason  string
 	nativeStop  string
 	contextFull bool
@@ -14,8 +17,12 @@ type responseState struct {
 func (s *responseState) observe(ev Event) {
 	switch {
 	case ev.Metadata != nil:
-		if ev.Metadata.TokenUsage != nil {
-			s.usage = ev.Metadata.TokenUsage
+		if u := ev.Metadata.TokenUsage; u != nil {
+			// Both metadata frame types can appear in the same response.
+			s.usage.UncachedInputTokens = cmp.Or(u.UncachedInputTokens, s.usage.UncachedInputTokens)
+			s.usage.OutputTokens = cmp.Or(u.OutputTokens, s.usage.OutputTokens)
+			s.usage.CacheReadInputTokens = cmp.Or(u.CacheReadInputTokens, s.usage.CacheReadInputTokens)
+			s.usage.CacheWriteInputTokens = cmp.Or(u.CacheWriteInputTokens, s.usage.CacheWriteInputTokens)
 		}
 		if reason := strings.TrimSpace(ev.Metadata.StopReason); reason != "" {
 			s.nativeStop = strings.ToUpper(reason)
