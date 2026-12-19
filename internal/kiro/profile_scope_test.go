@@ -101,3 +101,76 @@ func TestEnterpriseCatalogRemainsBoundToProfile(t *testing.T) {
 	status = 400
 	check("rejected", refresh("rejected", cache), false)
 }
+
+func TestEnterpriseQuotaScopeAfterRefresh(t *testing.T) {
+	c := idcLogin
+	c.ProfileArn, c.Provider = selectedProfile, ProviderEnterprise
+	req := quotaRequest()
+	req.StorageJSON, _ = json.Marshal(c)
+	grants, checks, saves := 0, 0, 0
+	previous := hostAuthSave
+	t.Cleanup(func() { hostAuthSave = previous })
+	hostAuthSave = func(_ string, b []byte) error {
+		saves++
+		var stored Credential
+		if json.Unmarshal(b, &stored) != nil || stored.ProfileArn != selectedProfile || stored.RefreshToken != "rotated" {
+			t.Error("lost profile or rotated grant")
+		}
+		return nil
+	}
+	stubHTTP(t, func(r hostapi.HTTPRequest) (*hostapi.HTTPResponse, error) {
+		u, _ := url.Parse(r.URL)
+		if u.Path == "/token" {
+			grants++
+			if u.Host != "oidc.us-east-1.amazonaws.com" {
+				t.Fatal("changed login region")
+			}
+			return ok(`{"accessToken":"fresh","refreshToken":"rotated","expiresIn":3600}`)
+		}
+		checks++
+		if u.Host != "management.eu-central-1.kiro.dev" || u.Query().Get("profileArn") != selectedProfile {
+			t.Fatal("changed quota scope")
+		}
+		if r.Headers["Authorization"][0] != "Bearer fresh" {
+			return &hostapi.HTTPResponse{StatusCode: 403, Body: []byte("The bearer token included in the request is invalid")}, nil
+		}
+		return ok(usageLimitsBody)
+	})
+	got := callHandler[pluginapi.QuotaFetchResponse](t, pluginabi.MethodQuotaFetch, req)
+	if len(got.Summary) != 2 || grants != 1 || checks != 2 || saves != 1 {
+		t.Fatalf("quota summary=%d, grants=%d, checks=%d, saves=%d", len(got.Summary), grants, checks, saves)
+	}
+}
+
+func TestEnterpriseProfileErrorsThroughHost(t *testing.T) {
+	t.Cleanup(func() { _ = config.UpdateFromYAML([]byte("{}")) })
+	c := idcLogin
+	c.Provider = ProviderEnterprise
+	for _, tc := range []struct{ language, phrase string }{{"en", "profile ARN"}, {"zh-CN", "请检查"}, {"zh-TW", "請檢查"}} {
+		t.Run(tc.language, func(t *testing.T) {
+			if err := config.UpdateFromYAML([]byte("quota_language: " + tc.language)); err != nil {
+				t.Fatal(err)
+			}
+			seen := stubHTTP(t, func(hostapi.HTTPRequest) (*hostapi.HTTPResponse, error) {
+				return &hostapi.HTTPResponse{StatusCode: 400, Body: []byte(`{"message":"Invalid profileArn.","detail":"private"}`)}, nil
+			})
+			for _, profile := range []string{selectedProfile, builderIDPlaceholderARN, "invalid"} {
+				c.ProfileArn = profile
+				req := quotaRequest()
+				req.StorageJSON, _ = json.Marshal(c)
+				raw, _ := json.Marshal(req)
+				out, err := HandleMethod(pluginabi.MethodQuotaFetch, raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				env := decodeEnvelope(t, out)
+				if env.OK || env.Error == nil || env.Error.HTTPStatus != 400 || !strings.Contains(env.Error.Message, tc.phrase) || strings.Contains(env.Error.Message, "private") || strings.Contains(env.Error.Message, selectedProfile) {
+					t.Fatal("expected localized profile rejection without upstream details")
+				}
+			}
+			if len(*seen) != 1 {
+				t.Fatal("invalid profile was sent upstream")
+			}
+		})
+	}
+}
