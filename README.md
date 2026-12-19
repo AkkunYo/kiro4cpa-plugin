@@ -16,9 +16,10 @@ v1.0.11 的协议参考版本为 [kiro.rs v0.9.11](https://github.com/ZyphrZero/
 - 凭据类型：Social（Google / GitHub）、IdC（Builder ID / IAM Identity Center）、External IdP（Entra ID 等）、API Key
 - 登录后读取账号邮箱，凭据文件按账号命名；同一账号再次登录会覆盖原文件，不会出现重复账号
 - 自动刷新 access token；请求遇到 token 失效时强制刷新一次并重试，刷新结果写回凭据文件
-- 刷新时从 Kiro 拉取账号可用的模型列表并缓存；拉取失败时使用内置列表
+- 刷新时缓存账号可用的模型，并在模型描述中保留 Kiro 提供的计费倍率和单位。临时故障时沿用匹配的缓存。普通账号没有缓存时使用内置列表
 - 流式 / 非流式、extended thinking、tool use、图片输入（jpeg / png / gif / webp）
 - 流式和非流式响应均保留上游报告的缓存读写量。同一请求的多次用量报告按字段更新，缺失或为空的字段保留原值，明确报告的零会生效
+- 支持按请求向 CPA 上报实际 Credits。插件累加 Kiro 的有效 `meteringEvent`，在完整响应结束时上报一次。零消耗会保留，缺少计费事件时不估算
 - 通过 CPA QuotaProvider 查询 Kiro 用量额度；免费试用和赠送额度只统计生效中的部分
 - 全局 `oauth-excluded-models` 对每个账号都生效，账号自己的禁用列表在此基础上追加
 - Kiro 以 403 `User is not authorized to make this call` 拒绝账号时，自动禁用该账号并写入备注
@@ -27,9 +28,15 @@ v1.0.11 的协议参考版本为 [kiro.rs v0.9.11](https://github.com/ZyphrZero/
 
 插件只实现 Claude Messages 执行器，OpenAI 格式由 CPA 自行转换。
 
+### 如何查看计费信息
+
+v1.0.15 使用 CPA v8.1.31 SDK。支持 `UsageMeasurements` 的宿主可在用量记录中读取 `kiro4cpa:credits`，面板能否显示取决于其对该字段的支持。旧宿主可忽略新增字段，客户端响应和 Token 统计格式保持不变。
+
+模型列表下次成功刷新后，账号缓存会保留 Kiro 返回的 `rateMultiplier` 和 `rateUnit`。模型描述中的 `1.3× Credit` 表示计费倍率。单次请求的实际消耗以 Kiro 返回的计量事件为准。
+
 ## 构建
 
-需要 Go 1.26 和 cgo。
+需要 Go 1.26.10 或更高版本和 cgo。项目工具链为 Go 1.26.12。
 
 ```bash
 make test                # 单元测试
@@ -195,6 +202,8 @@ Google / GitHub 的完整回调地址必须提交到 **Kiro 登录页**。当前
 企业 SSO 登录和导入会在美东和法兰克福两区查找缺失的 `profileArn`，仅在结果唯一时自动选用。若存在多个配置或查询失败，可在导入时指定 Profile ARN。Region 仍填写登录区域。已识别为企业账号的旧凭据会在下次令牌刷新时重试查找。旧版导入时被识别为 Builder ID 的企业账号需按 IAM Identity Center 重新导入。
 
 导入企业凭据时，插件会在所选 Profile ARN 对应的区域查询用量来验证配置。若 Kiro 拒绝该 ARN，请核对 ARN 和企业账号的分配权限。若提示暂时无法验证，请稍后在管理面板检查额度。为了保留已轮换的令牌，CPA 仍可保存凭据。请分别确认页面上的验证结果和保存状态。
+
+已指定 Profile ARN 的企业账号只在该 Profile 所属区域查询额度和模型，重试时也会保留 ARN。模型缓存与 Profile 和 API 域名绑定。升级后没有绑定信息的旧缓存会在 CPA 重新解析凭据时安排刷新，刷新成功前模型可能暂时不可见。若模型接口明确拒绝该 ARN，插件停止发布该 Profile 的模型，待后续刷新成功后恢复。Token 仍在原登录区域刷新。
 
 Region 默认 `us-east-1`。导入时会校验必填字段，并尝试刷新 OAuth Token 或查询 API Key 的额度。页面分别提示验证成功、凭据失效或暂时无法验证；验证失败仍可将凭据交给 CPA，最终保存结果以管理面板为准。读取账号邮箱失败不阻止导入。
 
