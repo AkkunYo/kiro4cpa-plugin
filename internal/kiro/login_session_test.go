@@ -2,10 +2,15 @@ package kiro
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
 func TestLoginSessionLifecycle(t *testing.T) {
+	synctest.Test(t, testLoginSessionLifecycle)
+}
+
+func testLoginSessionLifecycle(t *testing.T) {
 	session, err := createLoginSession(100 * time.Millisecond)
 	if err != nil {
 		t.Fatalf("createLoginSession failed: %v", err)
@@ -29,9 +34,20 @@ func TestLoginSessionLifecycle(t *testing.T) {
 		t.Fatalf("expected completed credential to match")
 	}
 
-	time.Sleep(120 * time.Millisecond)
+	time.Sleep(99 * time.Millisecond)
 	cleanupLoginSessions(time.Now().UTC())
+	if _, ok := getLoginSession(session.State); !ok {
+		t.Fatal("session pruned before expiration")
+	}
+	time.Sleep(2 * time.Millisecond)
 	if _, ok := getLoginSession(session.State); ok {
+		t.Fatal("expired session still readable")
+	}
+	cleanupLoginSessions(time.Now().UTC())
+	loginSessionsMu.RLock()
+	_, exists := loginSessions[session.State]
+	loginSessionsMu.RUnlock()
+	if exists {
 		t.Fatalf("expected session to be pruned after expiration")
 	}
 }
