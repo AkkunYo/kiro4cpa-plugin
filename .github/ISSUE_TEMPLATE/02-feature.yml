@@ -1,0 +1,28 @@
+name: 功能建议 / Feature request
+description: 提出新需求并说明如何验收 / Describe a use case and success criteria
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        中英文均可。请先搜索类似建议，请勿提供真实凭据或私密数据。
+        Search for existing proposals first. Do not include credentials or private data.
+  - type: textarea
+    id: use-case
+    attributes:
+      label: 使用场景和当前限制 / Use case and current limitation
+      description: 谁遇到了什么问题，目前如何处理？ / Who is affected and how do you handle it today?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 期望行为与验收示例 / Desired outcome and example
+      description: 请说明改动前后的结果。 / Give an example of the expected change.
+    validations:
+      required: true
+  - type: textarea
+    id: tradeoffs
+    attributes:
+      label: 影响与替代方案 / Impact and alternatives
+      description: 是否影响现有配置、计费、额度或兼容性？ / Consider existing configurations, billing, quota and compatibility.

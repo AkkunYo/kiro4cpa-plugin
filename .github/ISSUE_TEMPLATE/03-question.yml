@@ -1,0 +1,20 @@
+name: 使用咨询 / Question
+description: 咨询安装、配置或兼容性 / Ask about setup, configuration or compatibility
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先查看 [中文说明](https://github.com/AkkunYo/kiro4cpa-plugin#readme)。请勿粘贴账号文件、日志全文或任何凭据。
+        See the [English guide](https://github.com/AkkunYo/kiro4cpa-plugin/blob/main/README.en.md). Do not post account files, full logs or credentials.
+  - type: textarea
+    id: question
+    attributes:
+      label: 目标与遇到的困难 / Goal and question
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 已尝试的方法及相关版本 / What you tried and relevant versions
+      description: 相关时请注明插件、CPA、面板或客户端版本。 / Include the plugin, CPA, panel or client versions when relevant.
