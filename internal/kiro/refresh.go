@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -21,6 +22,21 @@ const defaultTokenLifetime = time.Hour
 
 // hostHTTPDo is swapped in tests.
 var hostHTTPDo = hostapi.HTTPDo
+
+// Recover missing profiles for existing enterprise credentials within the
+// shared refresh. A discovery failure must never discard a rotated token.
+func refreshStoredCredential(c Credential, cfg config.PluginConfig, callbackID string, now time.Time) (Credential, error) {
+	refreshed, err := refreshCredential(c, cfg, callbackID, now)
+	if err != nil {
+		return refreshed, err
+	}
+	resolved, err := resolveEnterpriseProfile(refreshed, cfg, callbackID)
+	if err != nil {
+		log.Printf("kiro4cpa: enterprise profile lookup deferred until next refresh: %v", err)
+		return refreshed, nil
+	}
+	return resolved, nil
+}
 
 func refreshCredential(c Credential, cfg config.PluginConfig, callbackID string, now time.Time) (Credential, error) {
 	if c.AuthMethod == AuthMethodAPIKey {
@@ -127,7 +143,7 @@ func applyRefresh(c Credential, body []byte, now time.Time) (Credential, error) 
 	if r.RefreshToken != "" {
 		c.RefreshToken = r.RefreshToken
 	}
-	if r.ProfileArn != "" {
+	if r.ProfileArn != "" && (c.ProfileArn == "" || !enterpriseAccount(c)) {
 		c.ProfileArn = r.ProfileArn
 	}
 	lifetime := defaultTokenLifetime

@@ -223,3 +223,26 @@ test('an unexpected host response cannot report credentials saved', async () => 
   assert.equal(p.get('msg').className, 'msg err'); assert.doesNotMatch(p.get('msg').textContent, /已保存/);
   assert.equal(p.get('btn-resume').classList.contains('hidden'), false);
 });
+
+test('enterprise import submits a profile ARN only for IAM Identity Center', async () => {
+  for (const method of ['enterprise', 'idc']) {
+    const p = page((n, url, opts) => response(opts.method === 'POST' ? {status: 'success'} : pending({method: ''})));
+    await settle();
+    const type = p.get('import-method');
+    type.value = 'enterprise'; type.handlers.change();
+    p.get('import-profile-arn').value = '  test-arn  ';
+    p.get('import-client-id').value = 'client';
+    p.get('import-client-secret').value = 'secret';
+    type.value = method; type.handlers.change();
+    assert.equal(p.get('f-profile-arn').classList.contains('hidden'), method !== 'enterprise');
+    assert.equal(p.get('f-client-secret').classList.contains('hidden'), false);
+    await p.click('btn-import');
+    const body = JSON.parse(p.calls.find(c => c.opts.method === 'POST').opts.body);
+    assert.equal(body.method, method);
+    assert.equal(body.clientId, 'client');
+    assert.equal(body.clientSecret, 'secret');
+    assert.equal(body.profileArn, method === 'enterprise' ? 'test-arn' : undefined);
+    assert.equal(p.get('import-profile-arn').value, '');
+    assert.equal(p.get('import-client-secret').value, '');
+  }
+});

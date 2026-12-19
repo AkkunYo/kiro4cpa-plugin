@@ -239,7 +239,7 @@ func handleAuthRefresh(request []byte) ([]byte, error) {
 
 	// Shared with executor refreshes: CPA persists the result of this one.
 	refreshed, err := sharedRefresh(req.AuthID, cred, func(c Credential) (Credential, error) {
-		return refreshCredential(c, cfg, req.HostCallbackID, now)
+		return refreshStoredCredential(c, cfg, req.HostCallbackID, now)
 	})
 	if errors.Is(err, ErrInvalidGrant) {
 		// A revoked refresh token never recovers; disable instead of retrying forever.
@@ -380,7 +380,16 @@ func buildLoginSuccessResponse(cred Credential, state string) pluginapi.AuthLogi
 	session, _ := getLoginSession(state)
 	// A failed import validation must not silently repeat a one-time refresh.
 	if session == nil || (session.Validation != "invalid" && session.Validation != "unverified") {
-		cred = resolveAccountIdentity(cred, config.Get(), now)
+		cfg := config.Get()
+		resolved, err := resolveEnterpriseProfile(cred, cfg, "")
+		if err != nil {
+			updateLoginSession(state, func(s *LoginSession) {
+				s.Completed = nil
+				s.Error = err.Error()
+			})
+			return pluginapi.AuthLoginPollResponse{Status: pluginapi.AuthLoginStatusError, Message: err.Error()}
+		}
+		cred = resolveAccountIdentity(resolved, cfg, now)
 	}
 	// A repeated poll must reuse this identity: a rotated refresh token would
 	// fail a second lookup and fall back to a different file name.

@@ -179,13 +179,16 @@ Google / GitHub 的完整回调地址必须提交到 **Kiro 登录页**。当前
 
 刷新登录页可恢复当前方式、授权链接和设备授权码，并显示剩余时间。管理密钥失效时会停止轮询，重新输入并点击“验证密钥并继续”后恢复；连续三次网络失败也会暂停，可手动重新查询。授权失败或过期时，返回管理面板重新发起登录，以建立新的宿主登录会话。
 
-「导入凭据」支持三种类型：
+「导入凭据」支持以下四种类型。
 
 | 凭据类型 | 需要填写 | 从哪里取 |
 |---|---|---|
 | Social Refresh Token（Google / GitHub） | Refresh Token、Region | Kiro IDE 或 kiro.rs 凭据里的 `refreshToken` |
-| IdC Refresh Token（Builder ID / 企业 SSO） | Refresh Token、Client ID、Client Secret、Region | AWS SSO 缓存（`~/.aws/sso/cache/`）里的 `refreshToken`，以及同目录 client 注册文件里的 `clientId`、`clientSecret` |
+| Builder ID Refresh Token | Refresh Token、Client ID、Client Secret、Region | AWS SSO 缓存（`~/.aws/sso/cache/`）里的 `refreshToken`，以及同目录 client 注册文件里的 `clientId`、`clientSecret` |
+| IAM Identity Center Refresh Token（企业 SSO） | 同 Builder ID，可选填 Profile ARN | 企业 SSO 缓存和对应的客户端注册文件 |
 | Kiro API Key | API Key | Kiro 后台生成的 API Key |
+
+企业 SSO 登录和导入会在美东和法兰克福两区查找缺失的 `profileArn`，仅在结果唯一时自动选用。若存在多个配置或查询失败，可在导入时指定 Profile ARN。Region 仍填写登录区域。已识别为企业账号的旧凭据会在下次令牌刷新时重试查找。旧版导入时被识别为 Builder ID 的企业账号需按 IAM Identity Center 重新导入。
 
 Region 默认 `us-east-1`。导入时会校验必填字段，并尝试刷新 OAuth Token 或查询 API Key 的额度。页面分别提示验证成功、凭据失效或暂时无法验证；验证失败仍可将凭据交给 CPA，最终保存结果以管理面板为准。读取账号邮箱失败不阻止导入。
 

@@ -403,6 +403,7 @@ type importRequest struct {
 	ClientSecret string `json:"clientSecret"`
 	Region       string `json:"region"`
 	KiroAPIKey   string `json:"kiroApiKey"`
+	ProfileArn   string `json:"profileArn"`
 }
 
 func handleAPIImport(req pluginapi.ManagementRequest) ([]byte, error) {
@@ -431,6 +432,14 @@ func handleAPIImport(req pluginapi.ManagementRequest) ([]byte, error) {
 			validation, warning = "invalid", "凭据已失效，请重新授权或导入有效凭据"
 		}
 	}
+	if err == nil && enterpriseAccount(cred) {
+		// Keep the newly rotated token even if discovery is unavailable.
+		// The warning is visible before CPA polls and saves the credential.
+		cred, err = resolveEnterpriseProfile(cred, config.Get(), "")
+		if err != nil {
+			validation, warning = "unverified", err.Error()
+		}
+	}
 	updateLoginSession(body.State, func(s *LoginSession) {
 		s.Validation, s.Warning = validation, warning
 	})
@@ -440,7 +449,7 @@ func handleAPIImport(req pluginapi.ManagementRequest) ([]byte, error) {
 
 func importedCredential(body importRequest) (Credential, error) {
 	trim := func(s string) string { return strings.TrimSpace(s) }
-	for _, v := range []string{body.RefreshToken, body.ClientID, body.ClientSecret, body.KiroAPIKey} {
+	for _, v := range []string{body.RefreshToken, body.ClientID, body.ClientSecret, body.KiroAPIKey, body.ProfileArn} {
 		if len(v) > maxPastedField {
 			return Credential{}, errors.New("凭据内容过长")
 		}
@@ -452,9 +461,16 @@ func importedCredential(body importRequest) (Credential, error) {
 		cred = Credential{AuthMethod: AuthMethodAPIKey, KiroAPIKey: trim(body.KiroAPIKey)}
 	case "social":
 		cred = Credential{AuthMethod: AuthMethodSocial, RefreshToken: trim(body.RefreshToken), Region: region, AuthRegion: region}
-	case "idc":
+	case "idc", "enterprise":
 		cred = Credential{AuthMethod: AuthMethodIDC, RefreshToken: trim(body.RefreshToken),
 			ClientID: trim(body.ClientID), ClientSecret: trim(body.ClientSecret), Region: region, AuthRegion: region}
+		if body.Method == "enterprise" {
+			cred.Provider = ProviderEnterprise
+			cred.ProfileArn = trim(body.ProfileArn)
+			if cred.ProfileArn != "" && !enterpriseARN.MatchString(cred.ProfileArn) {
+				return Credential{}, errors.New("Invalid Kiro enterprise profile ARN")
+			}
+		}
 	default:
 		return Credential{}, errors.New("不支持的导入方式")
 	}

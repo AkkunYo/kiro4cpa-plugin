@@ -171,14 +171,20 @@
         <label for="import-method" data-i18n="凭据类型">凭据类型</label>
         <select id="import-method" aria-describedby="import-help">
           <option value="social">Social Refresh Token</option>
-          <option value="idc">IdC Refresh Token</option>
+          <option value="idc">Builder ID Refresh Token</option>
+          <option value="enterprise">IAM Identity Center Refresh Token</option>
           <option value="api_key">Kiro API Key</option>
         </select>
-        <p class="note" id="import-help" data-i18n="Social：Google / GitHub；IdC：Builder ID / 企业 SSO。">Social：Google / GitHub；IdC：Builder ID / 企业 SSO。</p>
+        <p class="note" id="import-help" data-i18n="Google / GitHub 请选择 Social，企业 SSO 请选择 IAM Identity Center。">Google / GitHub 请选择 Social，企业 SSO 请选择 IAM Identity Center。</p>
       </div>
       <div class="field" id="f-refresh"><label for="import-refresh">Refresh Token</label><textarea id="import-refresh" autocomplete="off"></textarea></div>
       <div class="field hidden" id="f-client-id"><label for="import-client-id">Client ID</label><input id="import-client-id" autocomplete="off"></div>
       <div class="field hidden" id="f-client-secret"><label for="import-client-secret">Client Secret</label><textarea id="import-client-secret" autocomplete="off"></textarea></div>
+      <div class="field hidden" id="f-profile-arn">
+        <label for="import-profile-arn" data-i18n="Profile ARN（可选）">Profile ARN（可选）</label>
+        <input id="import-profile-arn" autocomplete="off" aria-describedby="profile-help">
+        <p class="note" id="profile-help" data-i18n="留空时自动查找。若有多个企业配置，请填写目标配置的 ARN。">留空时自动查找。若有多个企业配置，请填写目标配置的 ARN。</p>
+      </div>
       <div class="field" id="f-region"><label for="import-region">Region</label><input id="import-region" value="us-east-1" autocomplete="off"></div>
       <div class="field hidden" id="f-api-key"><label for="import-api-key">API Key</label><input type="password" id="import-api-key" autocomplete="off"></div>
       <button class="btn" id="btn-import" data-i18n="导入并验证">导入并验证</button>
@@ -223,7 +229,9 @@
       "回调地址": ["Callback URL", "回呼網址"],
       "提交回调地址": ["Submit callback URL", "提交回呼網址"],
       "凭据类型": ["Credential type", "憑證類型"],
-      "Social：Google / GitHub；IdC：Builder ID / 企业 SSO。": ["Social: Google / GitHub. IdC: Builder ID / Enterprise SSO.", "Social：Google / GitHub；IdC：Builder ID / 企業 SSO。"],
+      "Google / GitHub 请选择 Social，企业 SSO 请选择 IAM Identity Center。": ["Choose Social for Google / GitHub or IAM Identity Center for enterprise SSO.", "Google / GitHub 請選擇 Social，企業 SSO 請選擇 IAM Identity Center。"],
+      "Profile ARN（可选）": ["Profile ARN (optional)", "Profile ARN（選填）"],
+      "留空时自动查找。若有多个企业配置，请填写目标配置的 ARN。": ["Leave blank for automatic discovery. If you have multiple enterprise profiles, enter the ARN of the one to use.", "留空時自動查找。若有多個企業設定檔，請填寫目標設定檔的 ARN。"],
       "导入并验证": ["Import and verify", "匯入並驗證"],
       "重新查询状态": ["Check status again", "重新查詢狀態"],
       "返回管理面板": ["Return to management panel", "返回管理面板"],
@@ -386,7 +394,6 @@
       if (data.validation === 'valid') message = t("凭据验证成功。") + message;
       if (data.warning) message = data.warning + '。' + message;
       show(data.warning ? 'warn' : 'ok', message);
-      $('social-callback').value = ''; $('import-refresh').value = ''; $('import-client-secret').value = ''; $('import-api-key').value = '';
     }
     async function restore(data) {
       if (data.status === 'success') {
@@ -396,7 +403,7 @@
         // persistence and coalesces concurrent polls from this tab and the panel.
         stopCountdown(); lockMethods(true);
         document.querySelectorAll('.pane button').forEach(function (b) { b.disabled = true; });
-        $('social-callback').value = ''; $('import-refresh').value = ''; $('import-client-secret').value = ''; $('import-api-key').value = '';
+        ['social-callback', 'import-refresh', 'import-client-id', 'import-client-secret', 'import-profile-arn', 'import-api-key'].forEach(function (id) { $(id).value = ''; });
         $('countdown').textContent = '';
         show('info', t('凭据已接收，正在等待 CPA 保存…'));
         var host = await managementRequest('GET', '/v8/management/oauth/status?state=' + encodeURIComponent(state));
@@ -489,7 +496,11 @@
     function syncImportFields() {
       var m = $('import-method').value;
       $('f-refresh').classList.toggle('hidden', m === 'api_key'); $('f-region').classList.toggle('hidden', m === 'api_key');
-      $('f-client-id').classList.toggle('hidden', m !== 'idc'); $('f-client-secret').classList.toggle('hidden', m !== 'idc'); $('f-api-key').classList.toggle('hidden', m !== 'api_key');
+      var needsClient = m === 'idc' || m === 'enterprise';
+      $('f-client-id').classList.toggle('hidden', !needsClient);
+      $('f-client-secret').classList.toggle('hidden', !needsClient);
+      $('f-profile-arn').classList.toggle('hidden', m !== 'enterprise');
+      $('f-api-key').classList.toggle('hidden', m !== 'api_key');
     }
     $('import-method').addEventListener('change', syncImportFields); syncImportFields();
     $('btn-import').addEventListener('click', function () {
@@ -497,7 +508,8 @@
       if (m === 'api_key') body.kiroApiKey = $('import-api-key').value.trim();
       else {
         body.refreshToken = $('import-refresh').value.trim(); body.region = $('import-region').value.trim() || 'us-east-1';
-        if (m === 'idc') { body.clientId = $('import-client-id').value.trim(); body.clientSecret = $('import-client-secret').value.trim(); }
+        if (m === 'enterprise') body.profileArn = $('import-profile-arn').value.trim();
+        if (m === 'idc' || m === 'enterprise') { body.clientId = $('import-client-id').value.trim(); body.clientSecret = $('import-client-secret').value.trim(); }
       }
       action(this, 'import', body);
     });

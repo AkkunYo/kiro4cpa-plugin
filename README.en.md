@@ -175,13 +175,16 @@ On the panel's sign-in page, clicking the Kiro login opens the plugin's sign-in 
 
 The panel picks up the result automatically and CPA saves the credential.
 
-Import credentials accepts three types:
+Choose one of four credential types when importing.
 
 | Credential type | Fields | Where to find them |
 |---|---|---|
 | Social Refresh Token (Google / GitHub) | Refresh Token, Region | `refreshToken` in a Kiro IDE or kiro.rs credential |
-| IdC Refresh Token (Builder ID / enterprise SSO) | Refresh Token, Client ID, Client Secret, Region | `refreshToken` in the AWS SSO cache (`~/.aws/sso/cache/`), and `clientId` / `clientSecret` from the client registration file in the same directory |
+| Builder ID Refresh Token | Refresh Token, Client ID, Client Secret, Region | `refreshToken` in the AWS SSO cache (`~/.aws/sso/cache/`), and `clientId` / `clientSecret` from the client registration file in the same directory |
+| IAM Identity Center Refresh Token (enterprise SSO) | Same as Builder ID, plus optional Profile ARN | Enterprise SSO cache and the corresponding client registration file |
 | Kiro API Key | API Key | An API key generated in the Kiro console |
+
+Enterprise sign-in and import look up a missing `profileArn` in both US East and Frankfurt. Only a unique profile is selected automatically. For multiple profiles or lookup failures, specify a Profile ARN during import. Keep Region set to the sign-in region. Existing enterprise credentials retry discovery at the next token refresh. Reimport enterprise accounts previously identified as Builder ID under IAM Identity Center.
 
 Region defaults to `us-east-1`. Import validates required fields, then tries OAuth token refresh or an API Key quota lookup. The page distinguishes valid, invalid and temporarily unverified credentials. Failed validation still allows CPA to receive the credential; confirm the final save and account state in the management panel. An unavailable account email does not prevent import.
 

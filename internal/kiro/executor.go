@@ -143,7 +143,7 @@ func withRefresh[T any](target refreshTarget, cred Credential, send func(Credent
 
 func refreshForRequest(target refreshTarget, cred Credential, repairSave bool) (Credential, error) {
 	return coordinateRefresh(target.authID, cred, func(c Credential) (Credential, error) {
-		return refreshCredential(c, config.Get(), target.callbackID, time.Now())
+		return refreshStoredCredential(c, config.Get(), target.callbackID, time.Now())
 	}, func(c Credential) error {
 		return persistCredential(target, c)
 	}, repairSave)
