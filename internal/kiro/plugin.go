@@ -202,14 +202,14 @@ func handleAuthParse(request []byte) ([]byte, error) {
 	next := now
 	disabled, _ := fields["disabled"].(bool)
 	switch _, hasCatalog := catalogFrom(fields); {
-	case hasCatalog:
-		next = scheduledRefresh(cred, now)
 	case disabled:
 		// CPA re-parses the file after every refresh write and, for a disabled
 		// credential, takes this time instead of keeping its own schedule.
 		// "Now" would refresh it again at once, in a loop, for an account
 		// whose catalogue Kiro keeps refusing.
 		next = now.Add(longRefreshInterval)
+	case hasCatalog:
+		next = scheduledRefresh(cred, now)
 	}
 	return wire.OK(pluginapi.AuthParseResponse{
 		Handled: true,
@@ -237,19 +237,29 @@ func handleAuthRefresh(request []byte) ([]byte, error) {
 	now := time.Now()
 	metadata := cloneMap(req.Metadata)
 	metadata[refreshIntervalKey] = refreshIntervalSeconds
+	// CPA edits live in metadata until the updated file is saved.
+	if disabled, ok := metadata["disabled"].(bool); ok {
+		fields["disabled"] = disabled
+	}
+	if note, ok := metadata["note"].(string); ok {
+		fields["note"] = note
+	}
 
 	// Shared with executor refreshes: CPA persists the result of this one.
 	refreshed, err := sharedRefresh(req.AuthID, cred, func(c Credential) (Credential, error) {
 		return refreshStoredCredential(c, cfg, req.HostCallbackID, now)
 	})
 	if errors.Is(err, ErrInvalidGrant) {
-		// A revoked refresh token never recovers; disable instead of retrying forever.
-		metadata["disabled"] = true
+		markReauthRequired(fields, metadata, cfg.QuotaLanguage)
+		storage, err := json.Marshal(fields)
+		if err != nil {
+			return nil, err
+		}
 		next := now.Add(longRefreshInterval)
 		return wire.OK(pluginapi.AuthRefreshResponse{
 			Auth: pluginapi.AuthData{
 				Provider: models.ProviderName, ID: req.AuthID, Disabled: true,
-				Metadata: metadata, NextRefreshAfter: next,
+				StorageJSON: storage, Metadata: metadata, NextRefreshAfter: next,
 			},
 			NextRefreshAfter: next,
 		}), nil
@@ -258,6 +268,7 @@ func handleAuthRefresh(request []byte) ([]byte, error) {
 		return nil, err
 	}
 
+	clearReauthNote(fields, metadata)
 	catalog, errList := fetchModelCatalog(refreshed, cfg, req.HostCallbackID)
 	if enterpriseAccount(refreshed) && refreshed.ProfileArn != "" {
 		// Discovery can have selected a profile during this refresh.
@@ -291,7 +302,11 @@ func handleAuthRefresh(request []byte) ([]byte, error) {
 	if floor := now.Add(minRefreshDelay); next.Before(floor) {
 		next = floor
 	}
-	disabled, _ := metadata["disabled"].(bool)
+	disabled, _ := fields["disabled"].(bool)
+	if disabled {
+		metadata["disabled"] = true
+		next = now.Add(longRefreshInterval)
+	}
 	return wire.OK(pluginapi.AuthRefreshResponse{
 		Auth: pluginapi.AuthData{
 			Provider: models.ProviderName, ID: req.AuthID, Disabled: disabled,

@@ -29,3 +29,41 @@ func blockedNoteSet(fields map[string]any) bool {
 	_, ok := fields[blockedAtKey]
 	return ok
 }
+
+// Persist a marker alongside the generated note so a later successful token
+// refresh can remove it without deleting edits made in the panel.
+const reauthNoteKey = "kiro4cpa_reauth_language"
+
+func reauthNote(language string) string {
+	switch language {
+	case "en":
+		return "Kiro sign-in expired. Authorize this account again from the OAuth login page."
+	case "zh-TW":
+		return "Kiro 授權已失效，請在「登入授權」頁面重新授權此帳號。"
+	default:
+		return "Kiro 授权已失效，请在「登录授权」页面重新授权此账号。"
+	}
+}
+
+func markReauthRequired(fields, metadata map[string]any, language string) {
+	fields["disabled"], metadata["disabled"] = true, true
+	clearReauthNote(fields, metadata)
+	note, _ := fields["note"].(string)
+	if note == "" {
+		note = reauthNote(language)
+		fields[reauthNoteKey] = language
+		fields["note"] = note
+	}
+	metadata["note"] = note
+}
+
+func clearReauthNote(fields, metadata map[string]any) {
+	language, ok := fields[reauthNoteKey].(string)
+	if !ok {
+		return
+	}
+	delete(fields, reauthNoteKey)
+	if fields["note"] == reauthNote(language) {
+		fields["note"], metadata["note"] = "", ""
+	}
+}
