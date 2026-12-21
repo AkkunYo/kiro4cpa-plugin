@@ -63,7 +63,11 @@ func clearReauthNote(fields, metadata map[string]any) {
 		return
 	}
 	delete(fields, reauthNoteKey)
+	delete(metadata, reauthNoteKey)
 	if fields["note"] == reauthNote(language) {
-		fields["note"], metadata["note"] = "", ""
+		fields["note"] = ""
+		if metadata != nil {
+			metadata["note"] = ""
+		}
 	}
 }

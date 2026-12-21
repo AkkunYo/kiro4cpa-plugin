@@ -202,6 +202,7 @@ func persistCredential(target refreshTarget, cred Credential) error {
 	}
 	fields, err := decodeFields(target.storageJSON)
 	if err == nil {
+		clearReauthNote(fields, nil)
 		var raw []byte
 		if raw, err = mergeCredential(fields, cred); err == nil {
 			err = hostAuthSave(name, raw)

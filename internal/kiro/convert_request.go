@@ -68,15 +68,16 @@ func convertClaudeRequest(raw []byte, cred Credential, fields map[string]any) (c
 		CurrentMessage:      currentMessage{UserInputMessage: *current},
 		History:             history,
 	}
+	inputTokens := estimateRequestTokens(req)
 	if config.Get().ImageResize {
-		state.resizeImages()
+		inputTokens += state.resizeImages()
 	}
 	return convertedRequest{
 		Payload:     kiroPayload{ConversationState: state, ProfileArn: streamingProfileARN(cred), AdditionalModelRequestFields: native},
 		ModelID:     modelID,
 		Thinking:    thinkingEnabled(req, suffixThinking),
 		ToolNames:   toolNames,
-		InputTokens: estimateRequestTokens(req),
+		InputTokens: inputTokens,
 	}, nil
 }
 

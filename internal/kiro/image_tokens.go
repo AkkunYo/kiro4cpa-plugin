@@ -78,6 +78,10 @@ func estimateImageTokens(mediaType, data string) int {
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
 		return 1600
 	}
+	return visionTokens(cfg)
+}
+
+func visionTokens(cfg image.Config) int {
 	w, h := float64(cfg.Width), float64(cfg.Height)
 	scale := min(1, imageLongSide/max(w, h))
 	return max(1, int(math.Round(w*h*scale*scale/750)))

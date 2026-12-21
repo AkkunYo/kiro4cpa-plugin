@@ -25,8 +25,14 @@ var imageResizeMu sync.Mutex
 
 // Work on accepted attachments after tool pairing, before any network retries.
 // Reuse results within this request only, including repeated history images.
-func (s *conversationState) resizeImages() {
-	cache := make(map[kiroImage]kiroImage)
+// Return the change to fallback usage if we had to reduce dimensions.
+func (s *conversationState) resizeImages() int {
+	type result struct {
+		image kiroImage
+		delta int
+	}
+	cache := make(map[kiroImage]result)
+	delta := 0
 	remaining := 2 * maxImagePixels
 	process := func(images []kiroImage) {
 		for i, img := range images {
@@ -35,7 +41,8 @@ func (s *conversationState) resizeImages() {
 				continue
 			}
 			if previous, ok := cache[img]; ok {
-				images[i] = previous
+				images[i] = previous.image
+				delta += previous.delta
 				continue
 			}
 			if len(cache) >= 8 {
@@ -51,8 +58,13 @@ func (s *conversationState) resizeImages() {
 				continue
 			}
 			remaining -= pixels
-			images[i] = shrinkImage(img)
-			cache[img] = images[i]
+			out := result{image: shrinkImage(img)}
+			if out.image != img {
+				out.delta = estimateImageTokens("image/jpeg", out.image.Source.Bytes) - visionTokens(cfg)
+			}
+			cache[img] = out
+			images[i] = out.image
+			delta += out.delta
 		}
 	}
 	process(s.CurrentMessage.UserInputMessage.Images)
@@ -61,6 +73,7 @@ func (s *conversationState) resizeImages() {
 			process(h.UserInputMessage.Images)
 		}
 	}
+	return delta
 }
 
 // Preserve unsupported formats, animation, transparency and orientation
