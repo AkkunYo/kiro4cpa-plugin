@@ -83,7 +83,8 @@ plugins:
          enabled: true
          # 以下均为可选，括号内为默认值
          # api_domain: kiro           # kiro（默认）或 amazonaws（旧域名）
-         # quota_language: zh-CN     # 额度文案可选 zh-CN、zh-TW、en
+         # quota_language: zh-CN      # 额度与重新授权提示可选 zh-CN、zh-TW、en
+         # image_resize: false        # 开启后在本机有损压缩大图
          # default_region: us-east-1   # 凭据未指定 apiRegion、profileArn 中也没有区域时使用
          # client_version: 1.6.42      # User-Agent 中上报的 Kiro IDE 版本
          # os_version: darwin#24.6.0
@@ -121,10 +122,24 @@ plugins:
 | `external_idp`（也接受 `azuread`、`entra`） | `refreshToken`、`clientId`、`tokenEndpoint`（https） |
 | `api_key` | `kiroApiKey` |
 
-可选字段：`accessToken`、`expiresAt`、`profileArn`、`authRegion`、`apiRegion`、`machineId`、`email`。没有 `accessToken` 时，CPA 加载后会立即刷新一次。
+可选字段：`accessToken`、`expiresAt`、`profileArn`、`authRegion`、`apiRegion`、`machineId`、`email`。已启用的账号缺少 `accessToken` 时，CPA 加载后会安排刷新。
 
 - kiro.rs 的 `credentials.json` 是数组，CPA 不支持数组文件。请把每个元素单独存成一个文件，并补上 `type` 字段。
 - 刷新后的 token 和模型列表会写回同一个文件。这个文件等同于账号密码，请限制文件权限，不要提交到版本库。
+
+### 授权失效后如何恢复
+
+定时刷新收到明确的 `invalid_grant` 或 AWS `InvalidGrantException` 时，插件会禁用该账号。如果备注为空，插件会按 `quota_language` 写入重新授权提示，已有备注会保留。错误描述提到该词、限流或服务端临时故障都不会触发这条禁用规则。已禁用账号重新加载时会推迟 24 小时再刷新。
+
+请在官方面板的「登录授权」页重新登录同一账号，或导入有效的新凭据。刷新成功后，插件会清除自己写入的提示。如果账号仍处于禁用状态，请确认凭据有效后手动启用。
+
+## 图片输入与估算
+
+`count_tokens` 只读取图片头部来估算普通消息和工具结果中的图片。估算时将长边按比例限制到 1,568 像素，再按每 750 像素约 1 个 token 计算，最低 1 个。无法读取尺寸时每张按 1,600 个估算。执行时的本地估算会随实际发送尺寸调整。上游返回的用量优先，实际 Credits 仍来自 Kiro 的计费事件。
+
+默认保留原图。遇到大图请求报 `CONTENT_LENGTH_EXCEEDS_THRESHOLD` 时，可设置 `plugins.configs.kiro4cpa.image_resize: true` 并重载配置。插件会尝试把长边超过 1,568 像素或 Base64 超过 400,000 个字符的静态 JPEG、PNG、WebP 压缩成 JPEG。仅在结果更小且符合两项限制时替换原图。压缩可能影响小字和细节，重复图片只在同一请求内复用处理结果。
+
+GIF、动画、带透明像素或 EXIF 的图片以及解码失败的输入均原样转发。单张图的处理上限为 Base64 8 MiB、长边 8,192 像素和 1,200 万像素。每个请求最多尝试处理 8 张不同的图片，累计不超过 2,400 万像素。超过限制时会保留原图，上游仍可能拒绝过大的请求。
 
 ## 模型
 

@@ -83,7 +83,8 @@ Download `kiro4cpa_<version>_<os>_<arch>.zip` for your platform from [Releases](
          enabled: true
          # All of the following are optional; defaults in parentheses
          # api_domain: kiro           # kiro (default) or amazonaws (legacy)
-         # quota_language: en         # zh-CN (default), zh-TW or en
+         # quota_language: en         # quota and sign-in hints, zh-CN (default), zh-TW or en
+         # image_resize: false        # enable local lossy compression of large images
          # default_region: us-east-1   # used when the credential has no apiRegion and no region in profileArn
          # client_version: 1.6.42      # Kiro IDE version reported in the User-Agent
          # os_version: darwin#24.6.0
@@ -121,10 +122,24 @@ Signing in or importing through the web sign-in page below is usually simpler. F
 | `external_idp` (also accepts `azuread`, `entra`) | `refreshToken`, `clientId`, `tokenEndpoint` (https) |
 | `api_key` | `kiroApiKey` |
 
-Optional fields: `accessToken`, `expiresAt`, `profileArn`, `authRegion`, `apiRegion`, `machineId`, `email`. Without `accessToken`, CPA refreshes once right after loading.
+Optional fields: `accessToken`, `expiresAt`, `profileArn`, `authRegion`, `apiRegion`, `machineId`, `email`. CPA schedules a refresh on load for enabled accounts without an `accessToken`.
 
 - kiro.rs's `credentials.json` is an array, which CPA cannot read. Store each element as its own file and add the `type` field.
 - Refreshed tokens and the model list are written back to the same file. That file is equivalent to an account password: restrict its permissions and never commit it.
+
+### Restoring authorization
+
+When a scheduled refresh returns an explicit `invalid_grant` or AWS `InvalidGrantException`, the plugin disables that account. If the note is empty, it adds sign-in instructions in the language set by `quota_language`. It preserves existing notes. A mention in an error description, a rate limit or a temporary server error does not trigger this rule. Reloading a disabled account defers its next refresh for 24 hours.
+
+Sign in to the same account again from the official panel's OAuth login page or import fresh credentials. A successful refresh clears the plugin's own hint. If the account remains disabled, verify the credentials and enable it manually.
+
+## Image input and token estimates
+
+`count_tokens` reads image headers in messages and tool results. It estimates one token per 750 pixels after proportionally capping the long side at 1,568 pixels, with a minimum of one token. An unreadable header contributes an estimated 1,600 tokens. Local estimates during execution reflect the dimensions sent to Kiro. Reported usage takes precedence and actual credits still come from Kiro metering events.
+
+The plugin sends original images by default. If a large image triggers `CONTENT_LENGTH_EXCEEDS_THRESHOLD`, set `plugins.configs.kiro4cpa.image_resize: true` and reload the configuration. For static JPEG, PNG and WebP images exceeding 1,568 pixels on the long side or 400,000 Base64 characters, the plugin tries local JPEG compression. It replaces the original only when the result is smaller and meets both limits. Lossy compression can affect small text and fine details. Repeated images share a result only within the same request.
+
+GIFs, animations, images with transparency or EXIF metadata and undecodable inputs pass through unchanged. Processing is limited to 8 MiB of Base64, 8,192 pixels per side and 12 megapixels per image. Each request can process up to eight distinct images totalling at most 24 megapixels. Images beyond those limits pass through unchanged and Kiro may still reject the request.
 
 ## Models
 
