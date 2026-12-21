@@ -30,7 +30,7 @@ The plugin implements only the Claude Messages executor; CPA converts [OI] forma
 
 ### Reading cost information
 
-Version 1.0.15 uses the CPA v8.1.31 SDK. Hosts supporting `UsageMeasurements` record `kiro4cpa:credits`. Visibility depends on panel support for that field. Older hosts can ignore the additional measurement. Client response and token accounting formats stay the same.
+Version 1.0.16 uses the CPA v8.1.31 SDK. Hosts supporting `UsageMeasurements` record `kiro4cpa:credits`. Visibility depends on panel support for that field. Older hosts can ignore the additional measurement. Client response and token accounting formats stay the same.
 
 The next successful model refresh stores Kiro's `rateMultiplier` and `rateUnit` in the account catalogue. A description such as `1.3× Credit` shows the advertised multiplier. Actual per-request cost comes from Kiro's metering events.
 
