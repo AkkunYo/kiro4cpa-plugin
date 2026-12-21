@@ -47,6 +47,13 @@ func rejectedRefresh(t *testing.T, storage string, metadata map[string]any) plug
 	return resp.Auth
 }
 
+func TestReauthDisabledCatalogRefreshDelay(t *testing.T) {
+	storage := `{"type":"kiro4cpa","refreshToken":"rt","disabled":true,"kiro4cpa_models":{"apiDomain":"kiro","models":[{"modelId":"auto"}]}}`
+	if wait := time.Until(parseRequest(t, "kiro4cpa", storage).Auth.NextRefreshAfter); wait < 23*time.Hour {
+		t.Fatalf("disabled account with cached models scheduled for refresh in %v", wait)
+	}
+}
+
 func TestReauthNoteAndRecovery(t *testing.T) {
 	t.Cleanup(func() { _ = config.UpdateFromYAML([]byte("{}")) })
 	for language, want := range map[string]string{"zh-CN": "重新授权", "zh-TW": "重新授權", "en": "Authorize"} {
@@ -54,7 +61,7 @@ func TestReauthNoteAndRecovery(t *testing.T) {
 			if err := config.UpdateFromYAML([]byte("quota_language: " + language)); err != nil {
 				t.Fatal(err)
 			}
-			storage := strings.Replace(kiroRsSocial, `{`, `{"kiro4cpa_models":[{"modelId":"auto"}],`, 1)
+			storage := strings.Replace(kiroRsSocial, `{`, `{"kiro4cpa_models":{"apiDomain":"kiro","models":[{"modelId":"auto"}]},`, 1)
 			auth := rejectedRefresh(t, storage, nil)
 			stored, err := decodeFields(auth.StorageJSON)
 			if err != nil {
