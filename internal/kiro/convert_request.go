@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/AkkunYo/kiro4cpa-plugin/internal/config"
 	"github.com/AkkunYo/kiro4cpa-plugin/internal/models"
 )
 
@@ -66,6 +67,9 @@ func convertClaudeRequest(raw []byte, cred Credential, fields map[string]any) (c
 		ChatTriggerType:     "MANUAL",
 		CurrentMessage:      currentMessage{UserInputMessage: *current},
 		History:             history,
+	}
+	if config.Get().ImageResize {
+		state.resizeImages()
 	}
 	return convertedRequest{
 		Payload:     kiroPayload{ConversationState: state, ProfileArn: streamingProfileARN(cred), AdditionalModelRequestFields: native},

@@ -12,6 +12,7 @@ type PluginConfig struct {
 	Enabled       bool   `yaml:"enabled"` // read by the CPA host itself
 	APIDomain     string `yaml:"api_domain"`
 	QuotaLanguage string `yaml:"quota_language"`
+	ImageResize   bool   `yaml:"image_resize"`
 	DefaultRegion string `yaml:"default_region"`
 	ClientVersion string `yaml:"client_version"`
 	OSVersion     string `yaml:"os_version"`

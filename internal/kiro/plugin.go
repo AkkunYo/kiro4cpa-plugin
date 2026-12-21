@@ -57,6 +57,7 @@ func getRegistration() registration {
 				{Name: "enabled", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Enable Kiro plugin"},
 				{Name: "api_domain", Type: pluginapi.ConfigFieldTypeString, Description: "Upstream domain: kiro (default) or amazonaws (legacy)"},
 				{Name: "quota_language", Type: pluginapi.ConfigFieldTypeString, Description: "Quota labels and errors in zh-CN (default), zh-TW or en"},
+				{Name: "image_resize", Type: pluginapi.ConfigFieldTypeBoolean, Description: "Compress large static images to JPEG locally (lossy, off by default)"},
 				{Name: "default_region", Type: pluginapi.ConfigFieldTypeString, Description: "Default AWS Region"},
 				{Name: "client_version", Type: pluginapi.ConfigFieldTypeString, Description: "Kiro IDE version reported in User-Agent"},
 				{Name: "os_version", Type: pluginapi.ConfigFieldTypeString, Description: "OS reported in User-Agent, e.g. darwin#24.6.0"},
