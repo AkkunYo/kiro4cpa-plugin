@@ -131,3 +131,28 @@ func TestImageResizePassThrough(t *testing.T) {
 		})
 	}
 }
+
+// High-detail images may need another downscale even after JPEG encoding.
+// The fallback usage should describe what the model actually received.
+func TestImageResizeFallbackUsesSentDimensions(t *testing.T) {
+	imageConfig(t, "image_resize: true")
+	data := encodeTestImage(t, "jpeg", texturedImage(1300, 1100))
+	img := imageBlockJSON("jpeg", data)
+	conv := mustConvert(t, `{"model":"auto","messages":[{"role":"user","content":[`+img+`,`+img+`]}]}`)
+	sent := conv.Payload.ConversationState.CurrentMessage.UserInputMessage.Images
+	if len(sent) != 2 || len(sent[0].Source.Bytes) > 400000 {
+		t.Fatal("large JPEG did not fit")
+	}
+	raw, err := base64.StdEncoding.DecodeString(sent[0].Source.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || cfg.Width >= 1300 {
+		t.Fatalf("expected further downsampling, got %dx%d, %v", cfg.Width, cfg.Height, err)
+	}
+	want := estimateTokens("") + estimateTokens("[,]") + 2*((cfg.Width*cfg.Height+375)/750)
+	if conv.InputTokens != want {
+		t.Fatalf("estimated %d, want %d for two %dx%d images", conv.InputTokens, want, cfg.Width, cfg.Height)
+	}
+}

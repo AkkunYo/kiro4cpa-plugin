@@ -125,3 +125,23 @@ func TestReauthMetadataEditDuringRecovery(t *testing.T) {
 		t.Fatal("manual update lost on recovery")
 	}
 }
+
+func TestReauthRequestRefreshRemovesObsoleteHint(t *testing.T) {
+	auth := rejectedRefresh(t, kiroRsSocial, nil)
+	old := hostAuthSave
+	t.Cleanup(func() { hostAuthSave = old })
+	var saved []byte
+	hostAuthSave = func(_ string, raw []byte) error { saved = raw; return nil }
+	cred, _, err := decodeCredential(auth.StorageJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cred.AccessToken = "rotated"
+	if err := persistCredential(refreshTarget{authID: "reauth.json", storageJSON: auth.StorageJSON}, cred); err != nil {
+		t.Fatal(err)
+	}
+	fields, err := decodeFields(saved)
+	if err != nil || fields["note"] != "" || fields["disabled"] != true || fields["accessToken"] != "rotated" {
+		t.Fatal("executor saved an obsolete relogin hint or changed disabled state")
+	}
+}
