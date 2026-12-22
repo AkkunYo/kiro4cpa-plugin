@@ -30,7 +30,7 @@ v1.0.11 的协议参考版本为 [kiro.rs v0.9.11](https://github.com/ZyphrZero/
 
 ### 如何查看计费信息
 
-v1.0.16 使用 CPA v8.1.31 SDK。支持 `UsageMeasurements` 的宿主可在用量记录中读取 `kiro4cpa:credits`，面板能否显示取决于其对该字段的支持。旧宿主可忽略新增字段，客户端响应和 Token 统计格式保持不变。
+v1.0.17 使用 CPA v8.1.35 SDK。支持 `UsageMeasurements` 的宿主可在用量记录中读取 `kiro4cpa:credits`，面板能否显示取决于其对该字段的支持。旧宿主可忽略新增字段，客户端响应和 Token 统计格式保持不变。
 
 模型列表下次成功刷新后，账号缓存会保留 Kiro 返回的 `rateMultiplier` 和 `rateUnit`。模型描述中的 `1.3× Credit` 表示计费倍率。单次请求的实际消耗以 Kiro 返回的计量事件为准。
 
@@ -182,11 +182,12 @@ plugins:
 
 - 间隔在 `min_token_interval` 与 `max_token_interval` 之间随机取值，再叠加 ±30% 抖动，避免多实例同时发起
 - 并发请求在 `max_token_interval` 内排队；超过上限时返回 429，交给 CPA 换号，而不是无限等待
-- 上游返回 402（月度额度）时，该凭据退出轮换到下一个 UTC 零点
+- 排队的请求在发送前会再检查一次冷却状态。若账号在等待期间已退出轮换，请求直接返回相应的 402 或 403，交给 CPA 换号。
+- 402（月度额度）的冷却截止时间是请求发出后的第一个 UTC 零点。旧请求跨过零点才返回的 402 不会让账号再冷却一天。
 - 上游返回 403 且带 `SUSPENDED` 或 `User is not authorized to make this call` 时，退出轮换 `suspend_cooldown`
 - 单个凭据文件加 `"disable_cooling": true` 可退出上述全部逻辑，CPA 自身的冷却不受影响
 
-凭据选择、换号和 429 退避仍由 CPA 负责，插件不重复实现。
+同一账号有多个请求在途时，插件按发出顺序更新冷却状态。较早请求的迟到结果不会覆盖较新请求已确认的状态。流式和非流式请求均在完整响应校验通过后才确认成功。每个请求仍会收到自己的结果，CPA 独立处理换号和 429 退避。
 
 ## Web 登录授权
 

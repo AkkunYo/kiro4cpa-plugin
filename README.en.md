@@ -30,7 +30,7 @@ The plugin implements only the Claude Messages executor; CPA converts [OI] forma
 
 ### Reading cost information
 
-Version 1.0.16 uses the CPA v8.1.31 SDK. Hosts supporting `UsageMeasurements` record `kiro4cpa:credits`. Visibility depends on panel support for that field. Older hosts can ignore the additional measurement. Client response and token accounting formats stay the same.
+Version 1.0.17 uses the CPA v8.1.35 SDK. Hosts supporting `UsageMeasurements` record `kiro4cpa:credits`. Visibility depends on panel support for that field. Older hosts can ignore the additional measurement. Client response and token accounting formats stay the same.
 
 The next successful model refresh stores Kiro's `rateMultiplier` and `rateUnit` in the account catalogue. A description such as `1.3× Credit` shows the advertised multiplier. Actual per-request cost comes from Kiro's metering events.
 
@@ -182,11 +182,12 @@ Behaviour:
 
 - The gap is drawn between `min_token_interval` and `max_token_interval` with ±30% jitter, so parallel instances do not fire together
 - Concurrent requests queue up to `max_token_interval`; anything past that is refused with 429 so CPA can fail over instead of waiting
-- A 402 (monthly limit) takes the credential out of rotation until the next UTC midnight
+- Queued requests recheck the cooldown just before sending. If the account has entered cooldown, the plugin returns the corresponding 402 or 403 so CPA can fail over without contacting Kiro again.
+- A 402 (monthly limit) parks the credential until the first UTC midnight after the request was sent. A delayed 402 arriving after that boundary cannot add another day of cooldown.
 - A 403 carrying `SUSPENDED` or `User is not authorized to make this call` takes it out for `suspend_cooldown`
 - A credential file with `"disable_cooling": true` opts out of all of the above; CPA's own cooldown still applies
 
-Credential selection, failover and the 429 backoff ladder remain CPA's job.
+For overlapping requests on the same account, the plugin uses dispatch order to resolve cooldown updates. A late response from an earlier request cannot overwrite a newer confirmed result. Both streaming and buffered responses must pass validation before they count as a success. Each caller still receives its own result. CPA handles credential selection, failover and 429 backoff.
 
 ## Web sign-in
 
