@@ -6,105 +6,103 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  test:
-    name: Test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          # Latest 1.26 patch: the release binaries carry the standard
-          # library, so they must be built with its security fixes.
-          go-version: '1.26.x'
-          check-latest: true
-          cache: true
-      - name: gofmt
-        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
-      - name: go vet
-        run: go vet ./...
-      - name: go test
-        run: go test -race ./... -coverprofile=coverage.out
-      - name: Coverage gate
-        run: python3 scripts/check_coverage.py coverage.out
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Login page regression tests
-        run: node --test scripts/connect_page.test.cjs
-
   build:
-    name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
-    needs: test
+    name: Build ${{ matrix.goos }} (${{ matrix.archs }})
+    if: github.event.deleted == false
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { runner: ubuntu-latest,    goos: linux,   goarch: amd64, lib: kiro4cpa.so }
-          - { runner: ubuntu-24.04-arm, goos: linux,   goarch: arm64, lib: kiro4cpa.so }
-          - { runner: macos-latest,     goos: darwin,  goarch: arm64, lib: kiro4cpa.dylib, cc: 'clang -arch arm64' }
-          - { runner: macos-latest,     goos: darwin,  goarch: amd64, lib: kiro4cpa.dylib, cc: 'clang -arch x86_64' }
-          - { runner: windows-latest,   goos: windows, goarch: amd64, lib: kiro4cpa.dll }
+          - { runner: ubuntu-latest,    test: true,  goos: linux,   archs: amd64,         lib: kiro4cpa.so }
+          - { runner: ubuntu-24.04-arm, test: false, goos: linux,   archs: arm64,         lib: kiro4cpa.so }
+          - { runner: macos-latest,     test: true,  goos: darwin,  archs: 'arm64 amd64', lib: kiro4cpa.dylib }
+          - { runner: windows-latest,   test: true,  goos: windows, archs: amd64,         lib: kiro4cpa.dll }
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
         with:
           # Latest 1.26 patch: the release binaries carry the standard
           # library, so they must be built with its security fixes.
           go-version: '1.26.x'
           check-latest: true
           cache: true
+      - uses: ./.github/actions/test
+        if: matrix.test
       - name: Build
         shell: bash
         env:
           GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
+          ARCHS: ${{ matrix.archs }}
+          LIB_NAME: ${{ matrix.lib }}
           CGO_ENABLED: '1'
-          CC: ${{ matrix.cc }}
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
-          go build -trimpath -buildmode=c-shared \
-            -ldflags "-s -w -X github.com/AkkunYo/kiro4cpa-plugin/internal/kiro.Version=${VERSION}" \
-            -o "${{ matrix.lib }}" .
-          test -s "${{ matrix.lib }}"
-          # The linker silently drops an -X that names a missing symbol, so the
-          # stamped version must be read back from the binary. macOS strings
-          # fails under pipefail once grep exits early, so grep the file.
-          grep -aFq "$VERSION" "${{ matrix.lib }}"
-      - uses: actions/upload-artifact@v4
+          test -n "$VERSION"
+          read -ra architectures <<< "$ARCHS"
+          for arch in "${architectures[@]}"; do
+            case "${GOOS}_${arch}" in
+              darwin_arm64) export CC='clang -arch arm64' ;;
+              darwin_amd64) export CC='clang -arch x86_64' ;;
+            esac
+            GOARCH="$arch" go build -trimpath -buildmode=c-shared \
+              -ldflags "-s -w -X github.com/AkkunYo/kiro4cpa-plugin/internal/kiro.Version=${VERSION}" \
+              -o "$LIB_NAME" .
+            # Stage only the library, leaving the generated C header behind.
+            mkdir -p "out/${GOOS}_${arch}"
+            mv "$LIB_NAME" "out/${GOOS}_${arch}/"
+          done
+      - uses: actions/upload-artifact@v7
         with:
-          name: lib-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: ${{ matrix.lib }}
+          name: lib-${{ matrix.runner }}
+          path: out/
           if-no-files-found: error
 
   release:
     needs: build
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
         with:
+          pattern: lib-*
+          merge-multiple: true
           path: artifacts
       - name: Package store archives and generate release notes
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
-          mkdir -p dist
-          for dir in artifacts/lib-*; do
-            target="$(basename "$dir")"
-            rest="${target#lib-}"
-            goos="${rest%-*}"
-            goarch="${rest##*-}"
-            zip -9 -j "dist/kiro4cpa_${VERSION}_${goos}_${goarch}.zip" "$dir"/*
-          done
+          mkdir dist
+          package() {
+            local lib="artifacts/$1/$2"
+            local archive="dist/kiro4cpa_${VERSION}_$1.zip"
+            # The linker silently ignores -X when the symbol is missing.
+            if [[ ! -s "$lib" ]] || ! grep -aFq -- "$VERSION" "$lib"; then
+              echo "::error::Missing, empty or incorrectly versioned library: $lib"
+              exit 1
+            fi
+            zip -9 -j "$archive" "$lib"
+            unzip -tq "$archive"
+          }
+          package linux_amd64 kiro4cpa.so
+          package linux_arm64 kiro4cpa.so
+          package darwin_amd64 kiro4cpa.dylib
+          package darwin_arm64 kiro4cpa.dylib
+          package windows_amd64 kiro4cpa.dll
           cd dist
           sha256sum *.zip > checksums.txt
+          sha256sum -c checksums.txt
           cd ..
 
           PREV_TAG=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
@@ -120,8 +118,9 @@ jobs:
             git log "$RANGE" --pretty=format:"- %s"
           } > dist/release_notes.md
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
+          fail_on_unmatched_files: true
           files: |
             dist/*.zip
             dist/checksums.txt

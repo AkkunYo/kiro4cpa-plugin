@@ -1,0 +1,27 @@
+name: Plugin tests
+description: Run the same checks for pull requests, manual runs and release tags.
+runs:
+  using: composite
+  steps:
+    - name: gofmt
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        files="$(gofmt -l .)"
+        test -z "$files" || { echo "$files"; exit 1; }
+    - name: go vet
+      shell: bash
+      run: go vet ./...
+    - name: go test
+      shell: bash
+      run: go test -race ./... -coverprofile=coverage.out
+    - name: Coverage gate
+      if: runner.os == 'Linux'
+      shell: bash
+      run: python3 scripts/check_coverage.py coverage.out
+    - uses: actions/setup-node@v7
+      with:
+        node-version: '22'
+    - name: Login page regression tests
+      shell: bash
+      run: node --test scripts/connect_page.test.cjs

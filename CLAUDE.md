@@ -27,9 +27,9 @@ Mac 上 `make build-darwin` 会因 Xcode SDK 的 `.tbd` 不认 `arm64e.x1`
 
 1. 改 `internal/kiro/version.go` 的版本号（必须递增，商店按版本比较）
 2. `make test && go vet ./... && gofmt -l .`
-3. commit → push main
+3. commit → push main（直接推送不触发 CI，推送前完成本地验证）
 4. `git tag -a v<版本> -m "v<版本>" && git push origin v<版本>`
-5. CI 自动运行测试、编译 5 个平台、创建 GitHub Release
+5. `v*` 标签触发三平台测试和五个目标的编译，macOS 双架构共用一台运行器。四个任务全部通过后，第五个任务校验产物并创建 GitHub Release
 
 **推 tag 即正式发布。** 调试期间不要推 tag。
 
@@ -50,7 +50,7 @@ Mac 上 `make build-darwin` 会因 Xcode SDK 的 `.tbd` 不认 `arm64e.x1`
 - `go test ./... -race` 必须通过
 - `internal/kiro` 覆盖率保持在 85% 以上
 - 提交前 `gofmt -l .` 无输出，`go vet ./...` 无错误
-- CI 在 Linux / macOS / Windows 三平台跑测试
+- PR、手动 CI 和发布标签都在 Linux / macOS / Windows 三平台跑测试，只有推送 `v*` 标签会发布
 
 ## 代码约定
 

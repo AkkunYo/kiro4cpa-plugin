@@ -35,9 +35,11 @@ python3 scripts/check_coverage.py /tmp/kiro-coverage.out
 node --test scripts/connect_page.test.cjs
 ```
 
-CI runs the tests with the race detector on Linux, macOS and Windows for every push and pull request. The Linux job enforces the 85% Kiro coverage floor. Login-page recovery tests use Node.js without third-party packages.
-The release workflow runs them again before building, and reads the stamped
-version back from every binary.
+Pull requests and manual runs of the CI workflow run the race detector and
+login-page tests on Linux, macOS and Windows. Linux also checks formatting
+and enforces the 85% Kiro coverage floor. Login-page tests use Node.js 22
+without third-party packages. Direct pushes to `main` skip CI, so run the
+checks locally before pushing. Manual CI runs cannot publish a release.
 
 Static analysis:
 
@@ -95,8 +97,12 @@ Maintainers only:
 3. Commit and push to `main`.
 4. `git tag -a v<version> -m "v<version>" && git push origin v<version>`.
 
-Pushing the tag is the release. CI builds five platforms and publishes the
-GitHub Release, which is what the official plugin store reads.
+Pushing a `v*` tag starts the release. Linux AMD64, macOS and Windows run
+the same checks as PRs before building. One macOS runner builds both ARM64
+and AMD64. A fourth runner builds Linux ARM64. After all four jobs pass,
+the release job checks the stamped version in all five libraries, tests
+the ZIP archives and publishes them with SHA-256 checksums to the GitHub
+Release used by the official plugin store.
 
 ## Plugin store
 
