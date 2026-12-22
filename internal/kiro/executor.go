@@ -55,9 +55,7 @@ func handleExecute(request []byte) ([]byte, error) {
 	if err != nil || errEnv != nil {
 		return errEnv, err
 	}
-	resp, err := withRefresh(req.refreshTarget(), cred, func(c Credential) (*hostapi.HTTPResponse, error) {
-		return postGenerate(req.AuthID, req.HostCallbackID, c, conv, config.Get())
-	}, conv.dropRejectedReasoning)
+	resp, attempt, err := sendGenerate(req, cred, &conv, postGenerate)
 	if err != nil {
 		return upstreamErrorEnvelope(err), nil
 	}
@@ -78,6 +76,7 @@ func handleExecute(request []byte) ([]byte, error) {
 	if validationErr := collector.validate(); validationErr != nil {
 		return wire.ErrorStatus("upstream_stream_error", validationErr.Error(), http.StatusBadGateway, validationErr.Code != "ContentFiltered"), nil
 	}
+	attempt.succeeded()
 	return wire.OK(pluginapi.ExecutorResponse{
 		Payload: collector.message(conv), UsageMeasurements: collector.measurements(),
 	}), nil
@@ -168,24 +167,40 @@ func generateRequest(callbackID string, cred Credential, conv convertedRequest, 
 	}, nil
 }
 
-// postGenerate paces and parks per credential. It sits below withRefresh so the
-// retry after a token refresh is paced as its own request.
-func postGenerate(authID, callbackID string, cred Credential, conv convertedRequest, cfg config.PluginConfig) (*hostapi.HTTPResponse, error) {
-	if err := admitCredential(authID, cred, cfg); err != nil {
-		return nil, err
-	}
-	httpReq, err := generateRequest(callbackID, cred, conv, cfg)
-	if err != nil {
-		return nil, err
-	}
+// Both executors reserve a slot and recheck it for each actual HTTP attempt,
+// including the retry after a token refresh or a reasoning downgrade.
+func sendGenerate[T any](req executorRPC, cred Credential, conv *convertedRequest, send func(hostapi.HTTPRequest) (T, error)) (T, credentialAttempt, error) {
+	var attempt credentialAttempt
+	result, err := withRefresh(req.refreshTarget(), cred, func(c Credential) (T, error) {
+		var zero T
+		cfg := config.Get()
+		if err := admitCredential(req.AuthID, c, cfg); err != nil {
+			return zero, err
+		}
+		httpReq, err := generateRequest(req.HostCallbackID, c, *conv, cfg)
+		if err != nil {
+			return zero, err
+		}
+		attempt, err = beginAttempt(req.AuthID, c)
+		if err != nil {
+			return zero, err
+		}
+		out, err := send(httpReq)
+		if err != nil {
+			attempt.failed(err, cfg)
+		}
+		return out, err
+	}, conv.dropRejectedReasoning)
+	return result, attempt, err
+}
+
+func postGenerate(httpReq hostapi.HTTPRequest) (*hostapi.HTTPResponse, error) {
 	resp, err := hostHTTPDo(httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("kiro request: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		upErr := classifyUpstream(resp.StatusCode, resp.Body)
-		recordUpstreamFailure(authID, upErr, cfg)
-		return nil, upErr
+		return nil, classifyUpstream(resp.StatusCode, resp.Body)
 	}
 	return resp, nil
 }

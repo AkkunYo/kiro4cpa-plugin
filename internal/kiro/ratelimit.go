@@ -25,6 +25,8 @@ const jitterPercent = 0.3
 
 type credentialState struct {
 	nextSlot time.Time
+	issued   uint64 // incremented at dispatch, after any pacing wait
+	applied  uint64 // newest confirmed success or parking decision
 	parkedTo time.Time
 	parkKind ErrorKind
 	parkWhy  string
@@ -101,11 +103,9 @@ func admitCredential(authID string, cred Credential, cfg config.PluginConfig) er
 	rl.mu.Lock()
 	st := rl.state(authID)
 	now := rl.now()
-	if now.Before(st.parkedTo) {
-		reason, kind := st.parkWhy, st.parkKind
-		remaining := st.parkedTo.Sub(now)
+	if err := st.checkParked(now); err != nil {
 		rl.mu.Unlock()
-		return parkedError(reason, kind, remaining)
+		return err
 	}
 	slot := st.nextSlot
 	if slot.Before(now) {
@@ -130,42 +130,85 @@ func admitCredential(authID string, cred Credential, cfg config.PluginConfig) er
 	return nil
 }
 
-// recordUpstreamFailure remembers a 402 until the next UTC day and a suspended
-// account for the configured cooldown, so later requests skip the credential
-// without paying for an upstream round trip.
-func recordUpstreamFailure(authID string, err error, cfg config.PluginConfig) {
-	up, ok := err.(*UpstreamError)
-	if !ok || authID == "" {
-		return
+func (st *credentialState) checkParked(now time.Time) error {
+	if now.Before(st.parkedTo) {
+		return parkedError(st.parkWhy, st.parkKind, st.parkedTo.Sub(now))
 	}
-	pacing, errPacing := cfg.Durations()
-	if errPacing != nil {
-		return
+	return nil
+}
+
+type credentialAttempt struct {
+	authID  string
+	seq     uint64
+	started time.Time
+}
+
+// Recheck the credential after queueing and encoding the request. Assign the
+// sequence here so a waiting request cannot supersede an in-flight one.
+func beginAttempt(authID string, cred Credential) (credentialAttempt, error) {
+	if cred.DisableCooling || authID == "" {
+		return credentialAttempt{}, nil
 	}
-	var kind ErrorKind
-	var why string
-	switch {
-	case up.Kind == ErrQuotaExhausted:
-		kind, why = ErrQuotaExhausted, parkMonthlyLimit
-	case up.Kind == ErrForbidden && isSuspendedBody(up.Body):
-		kind, why = ErrForbidden, parkSuspended
-	default:
+	limiter.mu.Lock()
+	defer limiter.mu.Unlock()
+	st := limiter.state(authID)
+	now := limiter.now()
+	if err := st.checkParked(now); err != nil {
+		return credentialAttempt{}, err
+	}
+	st.issued++
+	return credentialAttempt{authID: authID, seq: st.issued, started: now}, nil
+}
+
+// A valid response can restore a credential parked by an earlier concurrent
+// call. An HTTP 200 alone is insufficient: Kiro can still fail in-band.
+func (a credentialAttempt) succeeded() {
+	if a.seq == 0 {
 		return
 	}
 	limiter.mu.Lock()
-	now := limiter.now()
-	var until time.Time
-	if kind == ErrQuotaExhausted {
-		// Kiro meters monthly quota per UTC day, so the credential is retried
-		// when the day rolls over rather than through CPA's seconds-long ladder.
-		until = nextUTCMidnight(now)
-	} else {
-		until = now.Add(pacing.SuspendCooldown)
+	defer limiter.mu.Unlock()
+	st := limiter.state(a.authID)
+	if a.seq > st.applied {
+		st.applied = a.seq
+		st.parkedTo, st.parkKind, st.parkWhy = time.Time{}, ErrUnknown, ""
 	}
-	st := limiter.state(authID)
-	st.parkedTo, st.parkKind, st.parkWhy = until, kind, why
+}
+
+func (a credentialAttempt) failed(err error, cfg config.PluginConfig) {
+	up, ok := err.(*UpstreamError)
+	if !ok || a.seq == 0 {
+		return
+	}
+	var why string
+	switch {
+	case up.Kind == ErrQuotaExhausted:
+		why = parkMonthlyLimit
+	case up.Kind == ErrForbidden && isSuspendedBody(up.Body):
+		why = parkSuspended
+	default:
+		return
+	}
+	pacing, err := cfg.Durations()
+	if err != nil {
+		return
+	}
+	limiter.mu.Lock()
+	st := limiter.state(a.authID)
+	now := limiter.now()
+	until := now.Add(pacing.SuspendCooldown)
+	if up.Kind == ErrQuotaExhausted {
+		// A delayed 402 belongs to the request's original UTC window.
+		until = nextUTCMidnight(a.started)
+	}
+	if a.seq <= st.applied || !now.Before(until) {
+		limiter.mu.Unlock()
+		return
+	}
+	st.applied = a.seq
+	st.parkedTo, st.parkKind, st.parkWhy = until, up.Kind, why
 	limiter.mu.Unlock()
-	log.Printf("kiro4cpa: credential %s parked for %v (%s)", authID, until.Sub(now).Round(time.Second), why)
+	log.Printf("kiro4cpa: credential %s parked for %v (%s)", a.authID, until.Sub(now).Round(time.Second), why)
 }
 
 // parkedError reports a parked credential with the status CPA needs to fail

@@ -5,7 +5,7 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/AkkunYo/kiro4cpa-plugin/internal/config"
+	"github.com/AkkunYo/kiro4cpa-plugin/internal/hostapi"
 	"github.com/AkkunYo/kiro4cpa-plugin/internal/wire"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
@@ -21,28 +21,17 @@ func handleExecuteStream(request []byte) ([]byte, error) {
 	if req.StreamID == "" {
 		return wire.ErrorStatus("invalid_request", "missing stream_id", http.StatusBadRequest, false), nil
 	}
-	upstream, err := withRefresh(req.refreshTarget(), cred, func(c Credential) (string, error) {
-		return openGenerateStream(req.AuthID, req.HostCallbackID, c, conv, config.Get())
-	}, conv.dropRejectedReasoning)
+	upstream, attempt, err := sendGenerate(req, cred, &conv, openGenerateStream)
 	if err != nil {
 		return upstreamErrorEnvelope(err), nil
 	}
-	go pumpStream(upstream, req.StreamID, conv)
+	go pumpStream(upstream, req.StreamID, conv, attempt)
 	return wire.OK(struct {
 		Chunks []any `json:"chunks,omitempty"`
 	}{}), nil
 }
 
-// openGenerateStream paces and parks per credential like postGenerate, before
-// the stream is opened, so a parked credential costs no upstream round trip.
-func openGenerateStream(authID, callbackID string, cred Credential, conv convertedRequest, cfg config.PluginConfig) (string, error) {
-	if err := admitCredential(authID, cred, cfg); err != nil {
-		return "", err
-	}
-	httpReq, err := generateRequest(callbackID, cred, conv, cfg)
-	if err != nil {
-		return "", err
-	}
+func openGenerateStream(httpReq hostapi.HTTPRequest) (string, error) {
 	resp, err := hostHTTPDoStream(httpReq)
 	if err != nil {
 		return "", fmt.Errorf("kiro request: %w", err)
@@ -55,12 +44,10 @@ func openGenerateStream(authID, callbackID string, cred Credential, conv convert
 		body = readStreamErrorBody(resp.StreamID)
 		_ = hostHTTPStreamEnd(resp.StreamID)
 	}
-	upErr := classifyUpstream(resp.StatusCode, body)
-	recordUpstreamFailure(authID, upErr, cfg)
-	return "", upErr
+	return "", classifyUpstream(resp.StatusCode, body)
 }
 
-func pumpStream(upstream, streamID string, conv convertedRequest) {
+func pumpStream(upstream, streamID string, conv convertedRequest, attempt credentialAttempt) {
 	closed := false
 	finish := func(errMsg string) {
 		if closed {
@@ -134,6 +121,7 @@ func pumpStream(upstream, streamID string, conv convertedRequest) {
 		finish(sse.streamErr.Error())
 		return
 	}
+	attempt.succeeded()
 	emit(streamID, append(pending, events...), sse.measurements())
 	finish("")
 }

@@ -134,12 +134,21 @@ func TestAdmitCredentialHonoursDisableCooling(t *testing.T) {
 	}
 }
 
+func recordTestFailure(t *testing.T, authID string, failure error, cfg config.PluginConfig) {
+	t.Helper()
+	attempt, err := beginAttempt(authID, Credential{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt.failed(failure, cfg)
+}
+
 func TestRecordUpstreamFailureParksMonthlyLimit(t *testing.T) {
 	clock := newFakeClock().install(t)
 	cfg := pacingConfig("1s", "2s", "1h")
 	up := &UpstreamError{Status: 402, Kind: ErrQuotaExhausted, Body: "monthly limit"}
 
-	recordUpstreamFailure("a.json", up, cfg)
+	recordTestFailure(t, "a.json", up, cfg)
 
 	err := admitCredential("a.json", Credential{}, cfg)
 	parked, ok := err.(*UpstreamError)
@@ -159,7 +168,7 @@ func TestRecordUpstreamFailureParksSuspension(t *testing.T) {
 		t.Run(body, func(t *testing.T) {
 			clock := newFakeClock().install(t)
 			cfg := pacingConfig("1s", "2s", "30m")
-			recordUpstreamFailure("a.json", &UpstreamError{Status: 403, Kind: ErrForbidden, Body: body}, cfg)
+			recordTestFailure(t, "a.json", &UpstreamError{Status: 403, Kind: ErrForbidden, Body: body}, cfg)
 
 			err := admitCredential("a.json", Credential{}, cfg)
 			parked, ok := err.(*UpstreamError)
@@ -178,7 +187,7 @@ func TestRecordUpstreamFailureIgnoresOtherErrors(t *testing.T) {
 	newFakeClock().install(t)
 	cfg := pacingConfig("1s", "2s", "1h")
 	for _, kind := range []ErrorKind{ErrTokenInvalid, ErrRateLimited, ErrBadRequest, ErrRetryable, ErrUnknown} {
-		recordUpstreamFailure("a.json", &UpstreamError{Status: 500, Kind: kind, Body: "x"}, cfg)
+		recordTestFailure(t, "a.json", &UpstreamError{Status: 500, Kind: kind, Body: "x"}, cfg)
 	}
 	if err := admitCredential("a.json", Credential{}, cfg); err != nil {
 		t.Fatalf("unexpected park: %v", err)
@@ -188,7 +197,7 @@ func TestRecordUpstreamFailureIgnoresOtherErrors(t *testing.T) {
 func TestRecordUpstreamFailureLeavesOtherCredentialsAlone(t *testing.T) {
 	newFakeClock().install(t)
 	cfg := pacingConfig("1s", "2s", "1h")
-	recordUpstreamFailure("a.json", &UpstreamError{Status: 402, Kind: ErrQuotaExhausted}, cfg)
+	recordTestFailure(t, "a.json", &UpstreamError{Status: 402, Kind: ErrQuotaExhausted}, cfg)
 	if err := admitCredential("b.json", Credential{}, cfg); err != nil {
 		t.Fatalf("unrelated credential parked: %v", err)
 	}
@@ -226,7 +235,7 @@ func TestRecordUpstreamFailureWithInvalidConfigKeepsState(t *testing.T) {
 	clock := newFakeClock().install(t)
 	cfg := pacingConfig("1s", "2s", "1h")
 	cfg.SuspendCooldown = "soon"
-	recordUpstreamFailure("a.json", &UpstreamError{Status: 402, Kind: ErrQuotaExhausted}, cfg)
+	recordTestFailure(t, "a.json", &UpstreamError{Status: 402, Kind: ErrQuotaExhausted}, cfg)
 	if len(clock.slept) != 0 {
 		t.Fatalf("slept %v", clock.slept)
 	}
