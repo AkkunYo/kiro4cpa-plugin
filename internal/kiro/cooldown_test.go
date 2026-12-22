@@ -197,3 +197,64 @@ func TestCooldownOptOutDoesNotLeaveAPark(t *testing.T) {
 		t.Fatal("cooling opt-out left a hidden park")
 	}
 }
+
+// Neither an empty HTTP 200 nor a stream that fails in-band proves recovery.
+func TestCooldownEmptyResponseDoesNotRestoreCredential(t *testing.T) {
+	for _, mode := range []string{"buffered", "stream"} {
+		t.Run(mode, func(t *testing.T) {
+			s := stubStream(t, &streamStub{status: 200, reads: []hostapi.StreamChunk{{Done: true}}})
+			clock, _, finish := holdFirstRequest(t, 402)
+			clock.now = clock.now.Add(3 * time.Second)
+			if mode == "stream" {
+				if !streamCall(t, pingRequest).OK || !strings.Contains(waitClosed(t, s), "empty kiro event stream") {
+					t.Fatal("expected an empty upstream stream")
+				}
+			} else {
+				// The first host callback has already entered and is waiting for release.
+				orig := hostHTTPDo
+				hostHTTPDo = func(hostapi.HTTPRequest) (*hostapi.HTTPResponse, error) {
+					return &hostapi.HTTPResponse{StatusCode: 200}, nil
+				}
+				status := bufferedStatus(t)
+				hostHTTPDo = orig
+				if status != 502 {
+					t.Fatalf("empty body returned HTTP %d", status)
+				}
+			}
+			finish()
+			if got := bufferedStatus(t); got != 402 {
+				t.Fatalf("empty 200 removed a real cooldown: HTTP %d", got)
+			}
+		})
+	}
+}
+
+func TestCooldownNewerStreamCompletesAfterOlderFailure(t *testing.T) {
+	s := stubStream(t, &streamStub{status: 200})
+	clock, calls, finish := holdFirstRequest(t, 402)
+	clock.now = clock.now.Add(3 * time.Second)
+	entered := make(chan struct{})
+	resume := make(chan struct{})
+	hostStreamRead = func(string) (hostapi.StreamChunk, error) {
+		close(entered)
+		<-resume
+		return hostapi.StreamChunk{Payload: eventFrame("assistantResponseEvent", `{"content":"ok"}`), Done: true}, nil
+	}
+	if !streamCall(t, pingRequest).OK {
+		t.Fatal("failed to open stream")
+	}
+	<-entered
+	finish()
+	during := bufferedStatus(t)
+	close(resume)
+	if msg := waitClosed(t, s); msg != "" {
+		t.Fatal(msg)
+	}
+	if during != 402 || calls.Load() != 1 {
+		t.Fatal("stream header treated as a recovery")
+	}
+	clock.now = clock.now.Add(3 * time.Second)
+	if bufferedStatus(t) != 200 || calls.Load() != 2 {
+		t.Fatal("completed newer stream did not restore credential")
+	}
+}
