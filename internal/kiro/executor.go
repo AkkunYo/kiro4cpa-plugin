@@ -12,6 +12,7 @@ import (
 	"github.com/AkkunYo/kiro4cpa-plugin/internal/config"
 	"github.com/AkkunYo/kiro4cpa-plugin/internal/hostapi"
 	"github.com/AkkunYo/kiro4cpa-plugin/internal/wire"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
@@ -59,6 +60,7 @@ func handleExecute(request []byte) ([]byte, error) {
 	if err != nil {
 		return upstreamErrorEnvelope(err), nil
 	}
+	defer attempt.release()
 	var collector responseCollector
 	var dec Decoder
 	for _, f := range dec.Feed(resp.Body) {
@@ -76,7 +78,7 @@ func handleExecute(request []byte) ([]byte, error) {
 	if validationErr := collector.validate(); validationErr != nil {
 		return wire.ErrorStatus("upstream_stream_error", validationErr.Error(), http.StatusBadGateway, validationErr.Code != "ContentFiltered"), nil
 	}
-	attempt.succeeded()
+	attempt.completed(collector.responseState)
 	return wire.OK(pluginapi.ExecutorResponse{
 		Payload: collector.message(conv), UsageMeasurements: collector.measurements(),
 	}), nil
@@ -174,14 +176,14 @@ func sendGenerate[T any](req executorRPC, cred Credential, conv *convertedReques
 	result, err := withRefresh(req.refreshTarget(), cred, func(c Credential) (T, error) {
 		var zero T
 		cfg := config.Get()
-		if err := admitCredential(req.AuthID, c, cfg); err != nil {
+		if err := admitCredential(req.AuthID, conv.ModelID, c, cfg); err != nil {
 			return zero, err
 		}
 		httpReq, err := generateRequest(req.HostCallbackID, c, *conv, cfg)
 		if err != nil {
 			return zero, err
 		}
-		attempt, err = beginAttempt(req.AuthID, c)
+		attempt, err = beginAttempt(req.AuthID, conv.ModelID, c)
 		if err != nil {
 			return zero, err
 		}
@@ -230,6 +232,10 @@ func persistCredential(target refreshTarget, cred Credential) error {
 }
 
 func upstreamErrorEnvelope(err error) []byte {
+	if detail, ok := err.(*pluginabi.Error); ok {
+		out, _ := json.Marshal(pluginabi.Envelope{Error: detail})
+		return out
+	}
 	var up *UpstreamError
 	if !errors.As(err, &up) {
 		return wire.ErrorStatus("upstream_unavailable", err.Error(), http.StatusBadGateway, true)

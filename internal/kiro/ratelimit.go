@@ -3,6 +3,7 @@ package kiro
 import (
 	"fmt"
 	"log"
+	"maps"
 	"math/rand"
 	"net/http"
 	"strings"
@@ -10,15 +11,14 @@ import (
 	"time"
 
 	"github.com/AkkunYo/kiro4cpa-plugin/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 )
 
-// Reasons a credential is parked. They only pick the status the request is
-// refused with, because pluginabi.Error carries no retry-after field and the
-// status alone decides CPA's cooldown: 402 and 403 cool the credential for
-// 30 minutes and fail over, while 429 starts a one-second ladder.
+// Account-wide parks stay independent of model access restrictions.
 const (
-	parkMonthlyLimit = "monthly limit reached"
-	parkSuspended    = "account suspended"
+	parkMonthlyLimit  = "monthly limit reached"
+	parkSuspended     = "account suspended"
+	modelAccessWindow = 15 * time.Minute
 )
 
 const jitterPercent = 0.3
@@ -30,6 +30,15 @@ type credentialState struct {
 	parkedTo time.Time
 	parkKind ErrorKind
 	parkWhy  string
+	models   map[string]*modelAccess
+}
+
+// Only keep entries for in-flight requests and restricted models. An overlapping
+// success for a different model says nothing about this model's availability.
+type modelAccess struct {
+	active  int
+	applied uint64
+	until   time.Time
 }
 
 // rateLimiter paces requests per credential and remembers conditions Kiro
@@ -87,7 +96,7 @@ func (rl *rateLimiter) interval(p config.Pacing) time.Duration {
 // paces the request to its slot. The ABI gives the executor no caller context,
 // so the wait is capped: a burst that would queue past max_token_interval fails
 // over instead of stalling CPA.
-func admitCredential(authID string, cred Credential, cfg config.PluginConfig) error {
+func admitCredential(authID, modelID string, cred Credential, cfg config.PluginConfig) error {
 	if cred.DisableCooling || authID == "" {
 		return nil
 	}
@@ -103,7 +112,7 @@ func admitCredential(authID string, cred Credential, cfg config.PluginConfig) er
 	rl.mu.Lock()
 	st := rl.state(authID)
 	now := rl.now()
-	if err := st.checkParked(now); err != nil {
+	if err := st.checkParked(now, modelID); err != nil {
 		rl.mu.Unlock()
 		return err
 	}
@@ -130,22 +139,32 @@ func admitCredential(authID string, cred Credential, cfg config.PluginConfig) er
 	return nil
 }
 
-func (st *credentialState) checkParked(now time.Time) error {
+func (st *credentialState) checkParked(now time.Time, modelID string) error {
 	if now.Before(st.parkedTo) {
 		return parkedError(st.parkWhy, st.parkKind, st.parkedTo.Sub(now))
+	}
+	if m := st.models[modelID]; m != nil && now.Before(m.until) {
+		// A zero hint would make CPA use its default 12-hour cooldown.
+		seconds := (m.until.Sub(now) + time.Second - 1) / time.Second
+		return &pluginabi.Error{
+			Code: pluginabi.ErrorCodeModelNotFound, HTTPStatus: http.StatusNotFound,
+			Message:           "Kiro temporarily restricted access to this model on this credential",
+			RetryAfterSeconds: int(seconds),
+		}
 	}
 	return nil
 }
 
 type credentialAttempt struct {
 	authID  string
+	modelID string
 	seq     uint64
 	started time.Time
 }
 
 // Recheck the credential after queueing and encoding the request. Assign the
 // sequence here so a waiting request cannot supersede an in-flight one.
-func beginAttempt(authID string, cred Credential) (credentialAttempt, error) {
+func beginAttempt(authID, modelID string, cred Credential) (credentialAttempt, error) {
 	if cred.DisableCooling || authID == "" {
 		return credentialAttempt{}, nil
 	}
@@ -153,22 +172,58 @@ func beginAttempt(authID string, cred Credential) (credentialAttempt, error) {
 	defer limiter.mu.Unlock()
 	st := limiter.state(authID)
 	now := limiter.now()
-	if err := st.checkParked(now); err != nil {
+	if err := st.checkParked(now, modelID); err != nil {
 		return credentialAttempt{}, err
 	}
+	if st.models == nil {
+		st.models = make(map[string]*modelAccess)
+	}
+	if st.models[modelID] == nil {
+		st.models[modelID] = &modelAccess{}
+	}
+	st.models[modelID].active++
 	st.issued++
-	return credentialAttempt{authID: authID, seq: st.issued, started: now}, nil
+	return credentialAttempt{authID: authID, modelID: modelID, seq: st.issued, started: now}, nil
 }
 
-// A valid response can restore a credential parked by an earlier concurrent
-// call. An HTTP 200 alone is insufficient: Kiro can still fail in-band.
-func (a credentialAttempt) succeeded() {
+func (a credentialAttempt) release() {
 	if a.seq == 0 {
 		return
 	}
 	limiter.mu.Lock()
 	defer limiter.mu.Unlock()
 	st := limiter.state(a.authID)
+	m := st.models[a.modelID]
+	m.active--
+	if m.active == 0 && !limiter.now().Before(m.until) {
+		delete(st.models, a.modelID)
+	}
+}
+
+// A valid response can restore a credential parked by an earlier concurrent
+// call. An HTTP 200 alone is insufficient: Kiro can still fail in-band.
+func (a credentialAttempt) completed(response responseState) {
+	if a.seq == 0 {
+		return
+	}
+	limiter.mu.Lock()
+	defer limiter.mu.Unlock()
+	st := limiter.state(a.authID)
+	m := st.models[a.modelID]
+	if a.seq > m.applied {
+		m.applied = a.seq
+		m.until = time.Time{}
+		if response.modelRestricted {
+			now := limiter.now()
+			m.until = now.Add(modelAccessWindow)
+			maps.DeleteFunc(st.models, func(_ string, entry *modelAccess) bool {
+				return entry.active == 0 && !now.Before(entry.until)
+			})
+		}
+	}
+	if response.modelRestricted {
+		return
+	}
 	if a.seq > st.applied {
 		st.applied = a.seq
 		st.parkedTo, st.parkKind, st.parkWhy = time.Time{}, ErrUnknown, ""
@@ -176,6 +231,7 @@ func (a credentialAttempt) succeeded() {
 }
 
 func (a credentialAttempt) failed(err error, cfg config.PluginConfig) {
+	defer a.release()
 	up, ok := err.(*UpstreamError)
 	if !ok || a.seq == 0 {
 		return

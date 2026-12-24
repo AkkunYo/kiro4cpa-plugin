@@ -91,16 +91,19 @@ func usageFields(u TokenUsage, estimatedInput, estimatedOutput int) map[string]i
 	if u == (TokenUsage{}) {
 		return map[string]int64{"input_tokens": int64(estimatedInput), "output_tokens": int64(estimatedOutput)}
 	}
-	count := func(v *int64) int64 {
+	count := func(v *int64, fallback int64) int64 {
 		if v == nil {
-			return 0
+			return fallback
 		}
 		return max(*v, 0)
 	}
+	read, write := count(u.CacheReadInputTokens, 0), count(u.CacheWriteInputTokens, 0)
+	// The local estimate covers the whole prompt, including any cached tokens.
+	uncached := max(0, max(0, int64(estimatedInput)-read)-write)
 	return map[string]int64{
-		"input_tokens":                count(u.UncachedInputTokens),
-		"output_tokens":               count(u.OutputTokens),
-		"cache_read_input_tokens":     count(u.CacheReadInputTokens),
-		"cache_creation_input_tokens": count(u.CacheWriteInputTokens),
+		"input_tokens":                count(u.UncachedInputTokens, uncached),
+		"output_tokens":               count(u.OutputTokens, int64(estimatedOutput)),
+		"cache_read_input_tokens":     read,
+		"cache_creation_input_tokens": write,
 	}
 }

@@ -61,13 +61,13 @@ func TestAdmitCredentialPacesSameCredential(t *testing.T) {
 	clock := newFakeClock().install(t)
 	cfg := pacingConfig("1s", "1s", "1h")
 
-	if err := admitCredential("a.json", Credential{}, cfg); err != nil {
+	if err := admitCredential("a.json", "auto", Credential{}, cfg); err != nil {
 		t.Fatal(err)
 	}
 	if len(clock.slept) != 0 {
 		t.Fatalf("first request waited %v", clock.slept)
 	}
-	if err := admitCredential("a.json", Credential{}, cfg); err != nil {
+	if err := admitCredential("a.json", "auto", Credential{}, cfg); err != nil {
 		t.Fatal(err)
 	}
 	// The gap carries jitter, so it lands inside the configured window rather
@@ -81,10 +81,10 @@ func TestAdmitCredentialIsolatesCredentials(t *testing.T) {
 	clock := newFakeClock().install(t)
 	cfg := pacingConfig("1s", "1s", "1h")
 
-	if err := admitCredential("a.json", Credential{}, cfg); err != nil {
+	if err := admitCredential("a.json", "auto", Credential{}, cfg); err != nil {
 		t.Fatal(err)
 	}
-	if err := admitCredential("b.json", Credential{}, cfg); err != nil {
+	if err := admitCredential("b.json", "auto", Credential{}, cfg); err != nil {
 		t.Fatal(err)
 	}
 	if len(clock.slept) != 0 {
@@ -101,7 +101,7 @@ func TestAdmitCredentialFailsOverInsteadOfQueueingForever(t *testing.T) {
 	// instead of stalling CPA.
 	var refused error
 	for i := 0; i < 10; i++ {
-		if err := admitCredential("a.json", Credential{}, cfg); err != nil {
+		if err := admitCredential("a.json", "auto", Credential{}, cfg); err != nil {
 			refused = err
 		}
 	}
@@ -114,7 +114,7 @@ func TestAdmitCredentialFailsOverInsteadOfQueueingForever(t *testing.T) {
 	// active window clears, subsequent requests must succeed without artificial starvation.
 	clock.advance = true
 	clock.now = clock.now.Add(3 * time.Second)
-	if err := admitCredential("a.json", Credential{}, cfg); err != nil {
+	if err := admitCredential("a.json", "auto", Credential{}, cfg); err != nil {
 		t.Fatalf("subsequent request was blocked by phantom slots: %v", err)
 	}
 }
@@ -125,7 +125,7 @@ func TestAdmitCredentialHonoursDisableCooling(t *testing.T) {
 	cred := Credential{DisableCooling: true}
 
 	for i := 0; i < 3; i++ {
-		if err := admitCredential("a.json", cred, cfg); err != nil {
+		if err := admitCredential("a.json", "auto", cred, cfg); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -136,7 +136,7 @@ func TestAdmitCredentialHonoursDisableCooling(t *testing.T) {
 
 func recordTestFailure(t *testing.T, authID string, failure error, cfg config.PluginConfig) {
 	t.Helper()
-	attempt, err := beginAttempt(authID, Credential{})
+	attempt, err := beginAttempt(authID, "auto", Credential{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestRecordUpstreamFailureParksMonthlyLimit(t *testing.T) {
 
 	recordTestFailure(t, "a.json", up, cfg)
 
-	err := admitCredential("a.json", Credential{}, cfg)
+	err := admitCredential("a.json", "auto", Credential{}, cfg)
 	parked, ok := err.(*UpstreamError)
 	if !ok || parked.Status != http.StatusPaymentRequired || parked.Kind != ErrQuotaExhausted {
 		t.Fatalf("got %v", err)
@@ -158,7 +158,7 @@ func TestRecordUpstreamFailureParksMonthlyLimit(t *testing.T) {
 
 	// The park ends when the UTC day rolls over.
 	clock.now = nextUTCMidnight(clock.now)
-	if err := admitCredential("a.json", Credential{}, cfg); err != nil {
+	if err := admitCredential("a.json", "auto", Credential{}, cfg); err != nil {
 		t.Fatalf("still parked after the UTC day rolled over: %v", err)
 	}
 }
@@ -170,13 +170,13 @@ func TestRecordUpstreamFailureParksSuspension(t *testing.T) {
 			cfg := pacingConfig("1s", "2s", "30m")
 			recordTestFailure(t, "a.json", &UpstreamError{Status: 403, Kind: ErrForbidden, Body: body}, cfg)
 
-			err := admitCredential("a.json", Credential{}, cfg)
+			err := admitCredential("a.json", "auto", Credential{}, cfg)
 			parked, ok := err.(*UpstreamError)
 			if !ok || parked.Status != http.StatusForbidden || parked.Kind != ErrForbidden {
 				t.Fatalf("got %v", err)
 			}
 			clock.now = clock.now.Add(30 * time.Minute)
-			if err := admitCredential("a.json", Credential{}, cfg); err != nil {
+			if err := admitCredential("a.json", "auto", Credential{}, cfg); err != nil {
 				t.Fatalf("still parked after the cooldown: %v", err)
 			}
 		})
@@ -189,7 +189,7 @@ func TestRecordUpstreamFailureIgnoresOtherErrors(t *testing.T) {
 	for _, kind := range []ErrorKind{ErrTokenInvalid, ErrRateLimited, ErrBadRequest, ErrRetryable, ErrUnknown} {
 		recordTestFailure(t, "a.json", &UpstreamError{Status: 500, Kind: kind, Body: "x"}, cfg)
 	}
-	if err := admitCredential("a.json", Credential{}, cfg); err != nil {
+	if err := admitCredential("a.json", "auto", Credential{}, cfg); err != nil {
 		t.Fatalf("unexpected park: %v", err)
 	}
 }
@@ -198,7 +198,7 @@ func TestRecordUpstreamFailureLeavesOtherCredentialsAlone(t *testing.T) {
 	newFakeClock().install(t)
 	cfg := pacingConfig("1s", "2s", "1h")
 	recordTestFailure(t, "a.json", &UpstreamError{Status: 402, Kind: ErrQuotaExhausted}, cfg)
-	if err := admitCredential("b.json", Credential{}, cfg); err != nil {
+	if err := admitCredential("b.json", "auto", Credential{}, cfg); err != nil {
 		t.Fatalf("unrelated credential parked: %v", err)
 	}
 }
@@ -215,7 +215,7 @@ func TestAdmitCredentialWithEmptyAuthID(t *testing.T) {
 	clock := newFakeClock().install(t)
 	cfg := pacingConfig("1s", "1s", "1h")
 	for i := 0; i < 3; i++ {
-		if err := admitCredential("", Credential{}, cfg); err != nil {
+		if err := admitCredential("", "auto", Credential{}, cfg); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -239,7 +239,7 @@ func TestRecordUpstreamFailureWithInvalidConfigKeepsState(t *testing.T) {
 	if len(clock.slept) != 0 {
 		t.Fatalf("slept %v", clock.slept)
 	}
-	if err := admitCredential("a.json", Credential{}, cfg); err != nil {
+	if err := admitCredential("a.json", "auto", Credential{}, cfg); err != nil {
 		t.Fatalf("unexpected park: %v", err)
 	}
 }

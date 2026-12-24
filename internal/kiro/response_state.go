@@ -10,12 +10,13 @@ import (
 
 // responseState keeps completion and usage semantics identical for both paths.
 type responseState struct {
-	usage       TokenUsage
-	credits     *float64
-	stopReason  string
-	nativeStop  string
-	contextFull bool
-	streamErr   *StreamError
+	usage           TokenUsage
+	credits         *float64
+	stopReason      string
+	modelRestricted bool
+	nativeStop      string
+	contextFull     bool
+	streamErr       *StreamError
 }
 
 func (s *responseState) observe(ev Event) {
@@ -32,6 +33,7 @@ func (s *responseState) observe(ev Event) {
 			s.nativeStop = strings.ToUpper(reason)
 			if s.nativeStop == "CONTENT_FILTERED" {
 				s.stopReason = "refusal"
+				s.modelRestricted = s.modelRestricted || ev.Metadata.modelAccessRestricted()
 			}
 		}
 	case ev.Metering != nil:

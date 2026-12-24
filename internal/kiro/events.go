@@ -3,6 +3,7 @@ package kiro
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 type AssistantResponseEvent struct {
@@ -44,8 +45,22 @@ type TokenUsage struct {
 }
 
 type MetadataEvent struct {
-	TokenUsage *TokenUsage `json:"tokenUsage,omitempty"`
-	StopReason string      `json:"stopReason,omitempty"`
+	TokenUsage  *TokenUsage     `json:"tokenUsage,omitempty"`
+	StopReason  string          `json:"stopReason,omitempty"`
+	StopDetails json.RawMessage `json:"stopDetails,omitempty"`
+}
+
+// Unknown stop details must not invalidate an otherwise valid refusal.
+func (m *MetadataEvent) modelAccessRestricted() bool {
+	var details struct {
+		Refusal struct {
+			Explanation string `json:"explanation"`
+		} `json:"refusal"`
+	}
+	if len(m.StopDetails) == 0 || json.Unmarshal(m.StopDetails, &details) != nil {
+		return false
+	}
+	return strings.TrimSuffix(strings.TrimSpace(details.Refusal.Explanation), ".") == "Your access to this model is restricted"
 }
 
 // StreamError is an in-band error or exception frame.

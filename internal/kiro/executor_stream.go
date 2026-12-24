@@ -54,6 +54,7 @@ func pumpStream(upstream, streamID string, conv convertedRequest, attempt creden
 			return
 		}
 		closed = true
+		attempt.release()
 		_ = hostHTTPStreamEnd(upstream)
 		_ = hostStreamClose(streamID, errMsg)
 	}
@@ -121,7 +122,7 @@ func pumpStream(upstream, streamID string, conv convertedRequest, attempt creden
 		finish(sse.streamErr.Error())
 		return
 	}
-	attempt.succeeded()
+	attempt.completed(sse.responseState)
 	emit(streamID, append(pending, events...), sse.measurements())
 	finish("")
 }
