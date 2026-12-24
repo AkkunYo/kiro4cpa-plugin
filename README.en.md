@@ -30,7 +30,9 @@ The plugin implements only the Claude Messages executor; CPA converts [OI] forma
 
 ### Reading cost information
 
-Version 1.0.17 uses the CPA v8.1.35 SDK. Hosts supporting `UsageMeasurements` record `kiro4cpa:credits`. Visibility depends on panel support for that field. Older hosts can ignore the additional measurement. Client response and token accounting formats stay the same.
+Version 1.0.18 uses the CPA v8.1.37 SDK. Hosts supporting `UsageMeasurements` record `kiro4cpa:credits`. Visibility depends on panel support for that field. Older hosts can ignore the additional measurement.
+
+If Kiro never reports an output token count, the plugin estimates it from the response. If the uncached input count is missing, it subtracts reported cache reads and writes from the local prompt estimate, with a floor of zero. Explicit zeros are preserved. These estimates do not affect the credits reported from Kiro metering events.
 
 The next successful model refresh stores Kiro's `rateMultiplier` and `rateUnit` in the account catalogue. A description such as `1.3× Credit` shows the advertised multiplier. Actual per-request cost comes from Kiro's metering events.
 
@@ -185,7 +187,9 @@ Behaviour:
 - Queued requests recheck the cooldown just before sending. If the account has entered cooldown, the plugin returns the corresponding 402 or 403 so CPA can fail over without contacting Kiro again.
 - A 402 (monthly limit) parks the credential until the first UTC midnight after the request was sent. A delayed 402 arriving after that boundary cannot add another day of cooldown.
 - A 403 carrying `SUSPENDED` or `User is not authorized to make this call` takes it out for `suspend_cooldown`
-- A credential file with `"disable_cooling": true` opts out of all of the above; CPA's own cooldown still applies
+- When an HTTP 200 response has a `CONTENT_FILTERED` refusal with the explicit explanation `Your access to this model is restricted`, the plugin returns the original refusal without replaying the request. It remembers the restriction in memory for 15 minutes for that credential and resolved model only. Aliases of the same model share the cooldown. Ordinary content refusals do not trigger it.
+- If CPA selects that pair again during the cooldown, the plugin returns `404 model_not_found` with the remaining seconds so CPA can choose another credential. Older hosts may ignore the retry hint and apply their own cooldown.
+- A credential file with `"disable_cooling": true` opts out of these plugin checks. CPA's own cooldown still applies.
 
 For overlapping requests on the same account, the plugin uses dispatch order to resolve cooldown updates. A late response from an earlier request cannot overwrite a newer confirmed result. Both streaming and buffered responses must pass validation before they count as a success. Each caller still receives its own result. CPA handles credential selection, failover and 429 backoff.
 
