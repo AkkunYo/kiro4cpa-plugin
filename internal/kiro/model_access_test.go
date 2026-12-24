@@ -23,7 +23,7 @@ func accessCall(t *testing.T, req executorRPC) pluginabi.Envelope {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := handleExecute(raw)
+	out, err := HandleMethod(pluginabi.MethodExecutorExecute, raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,6 +32,87 @@ func accessCall(t *testing.T, req executorRPC) pluginabi.Envelope {
 		t.Fatal(err)
 	}
 	return env
+}
+
+func TestModelAccessDispatchOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name                             string
+		otherModel, newerDenied, blocked bool
+	}{
+		{"late success", false, true, true},
+		{"late restriction", false, false, false},
+		{"unrelated success", true, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := newFakeClock().install(t)
+			start := func(model string) credentialAttempt {
+				a, err := beginAttempt("a", model, Credential{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return a
+			}
+			old := start("opus")
+			model := "opus"
+			if tc.otherModel {
+				model = "sonnet"
+			}
+			newer := start(model)
+			newer.completed(responseState{modelRestricted: tc.newerDenied})
+			newer.release()
+			old.completed(responseState{modelRestricted: !tc.newerDenied})
+			old.release()
+			st := limiter.state("a")
+			if blocked := st.checkParked(clock.now, "opus") != nil; blocked != tc.blocked || st.checkParked(clock.now, "sonnet") != nil {
+				t.Fatalf("wrong model cooldown after overlapping requests: opus blocked=%v", blocked)
+			}
+			clock.now = clock.now.Add(15 * time.Minute)
+			start("opus").release()
+			if len(st.models) != 0 {
+				t.Fatal("unused model state was retained")
+			}
+		})
+	}
+}
+
+func TestModelAccessQueuedRequest(t *testing.T) {
+	calls := stubHTTP(t, func(hostapi.HTTPRequest) (*hostapi.HTTPResponse, error) {
+		return &hostapi.HTTPResponse{StatusCode: 200, Body: eventFrame("assistantResponseEvent", `{"content":"ok"}`)}, nil
+	})
+	clock := newFakeClock().install(t)
+	req := accessRequest("claude-opus-5-5")
+	first, err := beginAttempt(req.AuthID, "claude-opus-5.5", Credential{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	limiter.state(req.AuthID).nextSlot = clock.now.Add(time.Second)
+	limiter.sleep = func(wait time.Duration) {
+		first.completed(responseState{modelRestricted: true})
+		first.release()
+		clock.now = clock.now.Add(wait)
+	}
+	assertAccessCooldown(t, accessCall(t, req), 899)
+	if len(*calls) != 0 {
+		t.Fatal("queued request contacted Kiro")
+	}
+}
+
+func TestModelAccessCannotRestoreParkedAccount(t *testing.T) {
+	newFakeClock().install(t)
+	older, err := beginAttempt("a", "opus", Credential{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer, err := beginAttempt("a", "opus", Credential{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	older.failed(&UpstreamError{Kind: ErrQuotaExhausted, Status: 402}, pacingConfig("1s", "2s", "1h"))
+	newer.completed(responseState{modelRestricted: true})
+	newer.release()
+	if _, err := beginAttempt("a", "sonnet", Credential{}); err == nil {
+		t.Fatal("restricted model response undid account-wide cooldown")
+	}
 }
 
 func assertAccessCooldown(t *testing.T, env pluginabi.Envelope, seconds int) {

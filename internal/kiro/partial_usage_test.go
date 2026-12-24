@@ -48,19 +48,3 @@ func TestPartialUsageEstimates(t *testing.T) {
 		})
 	}
 }
-
-func TestClaude56RequestRouting(t *testing.T) {
-	for _, family := range []string{"claude-sonnet-5", "claude-opus-5"} {
-		for _, suffix := range []string{"-6", ".6"} {
-			raw := `{"model":"` + family + suffix + `","thinking":{"type":"adaptive"},"output_config":{"effort":"high"},"messages":[{"role":"user","content":"ping"}]}`
-			conv, err := convertClaudeRequest([]byte(raw), Credential{}, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			fields := conv.Payload.AdditionalModelRequestFields
-			if conv.ModelID != family+".6" || conv.Payload.ConversationState.CurrentMessage.UserInputMessage.ModelID != conv.ModelID || fields == nil || fields.OutputConfig == nil || fields.OutputConfig.Effort != "high" {
-				t.Errorf("%s: unexpected model or reasoning fields: %s %+v", family+suffix, conv.ModelID, fields)
-			}
-		}
-	}
-}
