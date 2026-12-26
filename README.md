@@ -30,7 +30,7 @@ v1.0.11 的协议参考版本为 [kiro.rs v0.9.11](https://github.com/ZyphrZero/
 
 ### 如何查看计费信息
 
-v1.0.18 使用 CPA v8.1.37 SDK。支持 `UsageMeasurements` 的宿主可在用量记录中读取 `kiro4cpa:credits`，面板能否显示取决于其对该字段的支持。旧宿主可忽略新增字段。
+v1.0.19 使用 CPA v8.1.38 SDK。支持 `UsageMeasurements` 的宿主可在用量记录中读取 `kiro4cpa:credits`，面板能否显示取决于其对该字段的支持。旧宿主可忽略新增字段。
 
 若整次响应都没有上报输出 Token 数，插件会按返回内容估算。若缺少未缓存输入 Token 数，插件会从本地输入估算中扣除已上报的缓存读取和写入量，最低为零。上游明确上报的零值会保留。估算值仅供参考，实际 Credits 以 Kiro 的计量事件为准。
 
@@ -188,6 +188,8 @@ plugins:
 - 402（月度额度）的冷却截止时间是请求发出后的第一个 UTC 零点。旧请求跨过零点才返回的 402 不会让账号再冷却一天。
 - 上游返回 403 且带 `SUSPENDED` 或 `User is not authorized to make this call` 时，退出轮换 `suspend_cooldown`
 - 当 Kiro 在 HTTP 200 的 `CONTENT_FILTERED` 拒答详情中明确返回 `Your access to this model is restricted` 时，插件保留本次拒答，不重放请求。仅该账号与实际模型的组合在内存中冷却 15 分钟，映射到同一模型的别名共享冷却。普通内容拒答不会触发此限制。
+- Claude Messages 在非流式响应的 `stop_details` 和流式 `message_delta` 的 `delta.stop_details` 中返回过滤后的拒答详情。模型权限不足的类别为 `model_access_restricted`。插件只传递已知类别和固定说明，未知文本替换为通用提示，缺失或无法解析的详情省略。
+- 使用流式 `/v1/responses` 时，CPA v8.1.38 会把拒答详情写入 `response.incomplete` 事件的 `response.error`。CPA v8.1.37 只返回 `content_filter` 原因。两版宿主的拒答都保留 `incomplete` 状态。
 - 冷却期间若 CPA 再次选中该组合，插件直接返回 `404 model_not_found` 和剩余秒数，由 CPA 决定是否换号。旧版宿主可能忽略重试时间，采用自己的冷却时长。
 - 单个凭据文件加 `"disable_cooling": true` 可退出上述全部逻辑，CPA 自身的冷却不受影响
 

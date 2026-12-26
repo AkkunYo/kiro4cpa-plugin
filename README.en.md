@@ -30,7 +30,7 @@ The plugin implements only the Claude Messages executor; CPA converts [OI] forma
 
 ### Reading cost information
 
-Version 1.0.18 uses the CPA v8.1.37 SDK. Hosts supporting `UsageMeasurements` record `kiro4cpa:credits`. Visibility depends on panel support for that field. Older hosts can ignore the additional measurement.
+Version 1.0.19 uses the CPA v8.1.38 SDK. Hosts supporting `UsageMeasurements` record `kiro4cpa:credits`. Visibility depends on panel support for that field. Older hosts can ignore the additional measurement.
 
 If Kiro never reports an output token count, the plugin estimates it from the response. If the uncached input count is missing, it subtracts reported cache reads and writes from the local prompt estimate, with a floor of zero. Explicit zeros are preserved. These estimates do not affect the credits reported from Kiro metering events.
 
@@ -188,6 +188,8 @@ Behaviour:
 - A 402 (monthly limit) parks the credential until the first UTC midnight after the request was sent. A delayed 402 arriving after that boundary cannot add another day of cooldown.
 - A 403 carrying `SUSPENDED` or `User is not authorized to make this call` takes it out for `suspend_cooldown`
 - When an HTTP 200 response has a `CONTENT_FILTERED` refusal with the explicit explanation `Your access to this model is restricted`, the plugin returns the original refusal without replaying the request. It remembers the restriction in memory for 15 minutes for that credential and resolved model only. Aliases of the same model share the cooldown. Ordinary content refusals do not trigger it.
+- Claude Messages exposes filtered refusal details in `stop_details` for non-streaming replies and `delta.stop_details` in the streaming `message_delta` event. The category for an explicit model restriction is `model_access_restricted`. The plugin only sends known categories and fixed explanations. It replaces unknown text with a generic message and omits missing or malformed details.
+- For streaming `/v1/responses`, CPA v8.1.38 includes the details in `response.error` on the `response.incomplete` event. CPA v8.1.37 only reports the `content_filter` reason. Both versions retain the `incomplete` status.
 - If CPA selects that pair again during the cooldown, the plugin returns `404 model_not_found` with the remaining seconds so CPA can choose another credential. Older hosts may ignore the retry hint and apply their own cooldown.
 - A credential file with `"disable_cooling": true` opts out of these plugin checks. CPA's own cooldown still applies.
 

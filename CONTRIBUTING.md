@@ -33,7 +33,13 @@ go test ./... -race
 go test -race ./... -coverprofile=/tmp/kiro-coverage.out
 python3 scripts/check_coverage.py /tmp/kiro-coverage.out
 node --test scripts/connect_page.test.cjs
+python3 scripts/check_cpa_refusal.py
 ```
+
+The refusal check sends synthetic Kiro events through the plugin and the
+CPA v8.1.37 and v8.1.38 Responses translators. It uses temporary Go module
+files to keep host dependencies out of the plugin. The first run downloads
+the translator dependencies. No Kiro credentials or running server are needed.
 
 Pull requests and manual runs of the CI workflow run the race detector and
 login-page tests on Linux, macOS and Windows. Linux also checks formatting
