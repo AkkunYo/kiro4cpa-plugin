@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"maps"
-	"strings"
 	"testing"
 )
 
@@ -87,7 +86,7 @@ func checkRefusal(t *testing.T, frames []*MetadataEvent, reason, category, expla
 			t.Errorf("%s: got %s %v, want %s %v", mode, got.Reason, got.Details, reason, want)
 		}
 	}
-	if strings.Contains(string(message)+string(stream), "private-marker") {
+	if bytes.Contains(message, []byte("private-marker")) || bytes.Contains(stream, []byte("private-marker")) {
 		t.Fatal("leaked untrusted metadata")
 	}
 }

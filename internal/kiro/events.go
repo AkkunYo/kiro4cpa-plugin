@@ -50,8 +50,6 @@ type MetadataEvent struct {
 	StopDetails json.RawMessage `json:"stopDetails,omitempty"`
 }
 
-const restrictedCategory = "model_access_restricted"
-
 type refusalDetails struct {
 	Type        string `json:"type"`
 	Category    string `json:"category"`
@@ -60,28 +58,30 @@ type refusalDetails struct {
 
 // Kiro's free-form details can contain credentials or user text. Only emit
 // known labels and messages, including for clients without CPA's redaction.
-func (m *MetadataEvent) safeRefusal() *refusalDetails {
-	var details struct {
+// The scheduler decision is independent of the client-facing category.
+func (m *MetadataEvent) safeRefusal() (details *refusalDetails, modelRestricted bool) {
+	var raw struct {
 		Refusal struct {
 			Category    json.RawMessage `json:"category"`
 			Explanation string          `json:"explanation"`
 		} `json:"refusal"`
 	}
-	if len(m.StopDetails) == 0 || json.Unmarshal(m.StopDetails, &details) != nil {
-		return nil
+	if len(m.StopDetails) == 0 || json.Unmarshal(m.StopDetails, &raw) != nil {
+		return nil, false
 	}
 	const restricted = "Your access to this model is restricted"
-	explanation := strings.TrimSpace(details.Refusal.Explanation)
+	explanation := strings.TrimSpace(raw.Refusal.Explanation)
 	// A category alone must never park a model. An unrelated malformed
 	// category must not suppress an explicit access restriction either.
 	if strings.TrimSuffix(explanation, ".") == restricted {
-		return &refusalDetails{Type: "refusal", Category: restrictedCategory, Explanation: restricted + "."}
+		return &refusalDetails{Type: "refusal", Category: "model_access_restricted", Explanation: restricted + "."}, true
 	}
 	var category string
-	_ = json.Unmarshal(details.Refusal.Category, &category)
-	category = strings.TrimSpace(category)
+	if len(raw.Refusal.Category) != 0 && json.Unmarshal(raw.Refusal.Category, &category) == nil {
+		category = strings.TrimSpace(category)
+	}
 	if category == "" && explanation == "" {
-		return nil
+		return nil, false
 	}
 	switch category {
 	case "bio", "cyber", "frontier_llm", "policy", "safety":
@@ -93,7 +93,7 @@ func (m *MetadataEvent) safeRefusal() *refusalDetails {
 	default:
 		explanation = "Kiro refused this request."
 	}
-	return &refusalDetails{Type: "refusal", Category: category, Explanation: explanation}
+	return &refusalDetails{Type: "refusal", Category: category, Explanation: explanation}, false
 }
 
 // StreamError is an in-band error or exception frame.

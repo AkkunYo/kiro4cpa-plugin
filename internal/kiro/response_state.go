@@ -34,9 +34,8 @@ func (s *responseState) observe(ev Event) {
 			s.nativeStop = strings.ToUpper(reason)
 			if s.nativeStop == "CONTENT_FILTERED" && !s.modelRestricted {
 				s.stopReason = "refusal"
-				if details := ev.Metadata.safeRefusal(); details != nil {
-					s.refusal = details
-					s.modelRestricted = details.Category == restrictedCategory
+				if details, restricted := ev.Metadata.safeRefusal(); details != nil {
+					s.refusal, s.modelRestricted = details, restricted
 				}
 			}
 		}
