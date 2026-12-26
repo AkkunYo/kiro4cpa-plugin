@@ -50,17 +50,50 @@ type MetadataEvent struct {
 	StopDetails json.RawMessage `json:"stopDetails,omitempty"`
 }
 
-// Unknown stop details must not invalidate an otherwise valid refusal.
-func (m *MetadataEvent) modelAccessRestricted() bool {
+const restrictedCategory = "model_access_restricted"
+
+type refusalDetails struct {
+	Type        string `json:"type"`
+	Category    string `json:"category"`
+	Explanation string `json:"explanation"`
+}
+
+// Kiro's free-form details can contain credentials or user text. Only emit
+// known labels and messages, including for clients without CPA's redaction.
+func (m *MetadataEvent) safeRefusal() *refusalDetails {
 	var details struct {
 		Refusal struct {
-			Explanation string `json:"explanation"`
+			Category    json.RawMessage `json:"category"`
+			Explanation string          `json:"explanation"`
 		} `json:"refusal"`
 	}
 	if len(m.StopDetails) == 0 || json.Unmarshal(m.StopDetails, &details) != nil {
-		return false
+		return nil
 	}
-	return strings.TrimSuffix(strings.TrimSpace(details.Refusal.Explanation), ".") == "Your access to this model is restricted"
+	const restricted = "Your access to this model is restricted"
+	explanation := strings.TrimSpace(details.Refusal.Explanation)
+	// A category alone must never park a model. An unrelated malformed
+	// category must not suppress an explicit access restriction either.
+	if strings.TrimSuffix(explanation, ".") == restricted {
+		return &refusalDetails{Type: "refusal", Category: restrictedCategory, Explanation: restricted + "."}
+	}
+	var category string
+	_ = json.Unmarshal(details.Refusal.Category, &category)
+	category = strings.TrimSpace(category)
+	if category == "" && explanation == "" {
+		return nil
+	}
+	switch category {
+	case "bio", "cyber", "frontier_llm", "policy", "safety":
+	default:
+		category = "content_filter"
+	}
+	switch explanation {
+	case "Blocked by policy.", "Blocked by safety classifiers.":
+	default:
+		explanation = "Kiro refused this request."
+	}
+	return &refusalDetails{Type: "refusal", Category: category, Explanation: explanation}
 }
 
 // StreamError is an in-band error or exception frame.

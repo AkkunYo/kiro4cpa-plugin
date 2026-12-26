@@ -13,6 +13,7 @@ type responseState struct {
 	usage           TokenUsage
 	credits         *float64
 	stopReason      string
+	refusal         *refusalDetails
 	modelRestricted bool
 	nativeStop      string
 	contextFull     bool
@@ -31,9 +32,12 @@ func (s *responseState) observe(ev Event) {
 		}
 		if reason := strings.TrimSpace(ev.Metadata.StopReason); reason != "" {
 			s.nativeStop = strings.ToUpper(reason)
-			if s.nativeStop == "CONTENT_FILTERED" {
+			if s.nativeStop == "CONTENT_FILTERED" && !s.modelRestricted {
 				s.stopReason = "refusal"
-				s.modelRestricted = s.modelRestricted || ev.Metadata.modelAccessRestricted()
+				if details := ev.Metadata.safeRefusal(); details != nil {
+					s.refusal = details
+					s.modelRestricted = details.Category == restrictedCategory
+				}
 			}
 		}
 	case ev.Metering != nil:
@@ -66,6 +70,14 @@ func (s *responseState) measurements() []pluginapi.UsageMeasurement {
 		return nil
 	}
 	return []pluginapi.UsageMeasurement{{Name: "credits", Unit: "credits", Value: s.credits}}
+}
+
+func (s *responseState) addStopFields(dst map[string]any, hasTools bool) {
+	dst["stop_reason"] = s.completionReason(hasTools)
+	dst["stop_sequence"] = nil
+	if s.refusal != nil {
+		dst["stop_details"] = s.refusal
+	}
 }
 
 func (s *responseState) completionReason(hasTools bool) string {

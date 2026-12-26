@@ -71,17 +71,18 @@ func (c *responseCollector) message(conv convertedRequest) []byte {
 		}
 		content = append(content, map[string]any{"type": "tool_use", "id": id, "name": name, "input": input})
 	}
-	stop := c.completionReason(len(c.tools.order) > 0)
 	var output tokenEstimate
 	output.add(c.text.String() + c.reasoning.String())
 	for _, id := range c.tools.order {
 		output.add(c.tools.tools[id].input.String())
 	}
-	out, _ := json.Marshal(map[string]any{
+	message := map[string]any{
 		"id": "msg_" + strings.ReplaceAll(newUUID(), "-", ""), "type": "message", "role": "assistant",
-		"model": conv.responseModel(), "content": content, "stop_reason": stop, "stop_sequence": nil,
+		"model": conv.responseModel(), "content": content,
 		"usage": usageFields(c.usage, conv.InputTokens, output.tokens()),
-	})
+	}
+	c.addStopFields(message, len(c.tools.order) > 0)
+	out, _ := json.Marshal(message)
 	return out
 }
 
